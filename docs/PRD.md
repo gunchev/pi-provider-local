@@ -59,7 +59,7 @@ and a stale entry fails only at request time.
   `id` is the provider id (`llamacpp-n5`, `halogen-flash-server`); `name` is
   the display name. `api` defaults to `openai-completions` (everything here
   speaks it). The file is `{ "servers": [ ... ], "unpriced"?: "warn" |
-  "exclude" }`; unknown fields are rejected, ids must be unique, and
+  "exclude" /* "warn" */ }`; unknown fields are rejected, ids must be unique, and
   `llama.cpp` and (in phase 1) `llamacpp` are reserved ids that validation
   refuses. The R4 servers always exist: a config entry with the same `id`
   merges over them field by field (objects per key, arrays such as `overrides`
@@ -98,7 +98,9 @@ and a stale entry fails only at request time.
   `llamacpp` endpoint stays as it is - served from `models.json` over generic
   `openai-completions` today - and is not owned by this extension in phase 1
   (the `llamacpp` engine name and the unowned `llamacpp` provider id are
-  unrelated; phase 1 ships `llamacpp-n5` and `halogen-flash-server`).
+  unrelated; phase 1 ships `llamacpp-n5` and `halogen-flash-server`). The
+  built-in defaults carry the placeholder `apiKey` (`llama.cpp`), so every
+  server is registered with a key.
 - **R5.** Coexist with the built-in `llama.cpp` provider: never unregister it,
   and document in README.md which endpoint each provider id owns. If
   `LLAMA_BASE_URL` points at the same router, the same models appear under two
@@ -117,7 +119,8 @@ and a stale entry fails only at request time.
   from the URL streaming uses after a config edit; requests carry the
   registered key (`context.credential.key` in the network phase, the config
   `apiKey` in the factory); guard `context.credential?.type === "api_key"` as
-  the built-in does and skip the fetch when unconfigured. A network refresh is a no-op when a snapshot younger
+  the built-in does (defensive: R2 makes the key mandatory) and skip the fetch
+  when unconfigured. A network refresh is a no-op when a snapshot younger
   than the TTL (default 24 h) exists, unless forced. The factory has no
   `context.signal`: it uses
   its own timeout; under `PI_OFFLINE` the factory still registers the
@@ -181,6 +184,9 @@ and a stale entry fails only at request time.
   | reasoning | rule → loaded /props template → false | rule |
   | cost | rule → unpriced sentinel | rule → unpriced sentinel |
   | compat | rule → the built-in llama.cpp baseline | rule → thinkingFormat "qwen" + pi's unknown-host defaults |
+
+  The contextWindow row is router mode; single-model mode takes plain
+  `/props` `default_generation_settings.n_ctx` (R8).
 
   Every emitted model also carries `api: "openai-completions"`,
   `provider: <server id>` and the server `baseUrl` (and is a chat model): the
