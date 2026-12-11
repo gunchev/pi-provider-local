@@ -27,7 +27,7 @@ routers in one process, halogen-flash-server, and the override table.
 | `llama.cpp` | `127.0.0.1:9931` by default, or `$LLAMA_BASE_URL` | pi built-in |
 | `llamacpp` | `172.31.250.7:7626` (ms-s1-max) | `models.json` (phase 1 leaves it) |
 | `llamacpp-n5` | `172.31.250.3:8081` (n5-pro) | this extension |
-| `halogen-flash-server` | `10.20.30.2:8731` (n5-pro) / `172.31.250.7:8731` | this extension |
+| `halogen-flash-server` | `10.20.30.2:8731` (from n5-pro) / `172.31.250.7:8731` | this extension |
 
 If `LLAMA_BASE_URL` points at a router another provider already serves, the
 same models appear under two provider ids. That is expected, not a bug.
@@ -60,7 +60,8 @@ checkout: `../pi-provider-opper`), which shares the house style of
 The extension reads `~/.pi/agent/pi-provider-local.json` (servers, per-host
 URLs, overrides); zero configuration works with the defaults in the table
 above. `/local` lists the servers, the resolved URL and the discovered models.
-`PI_OFFLINE=1` (or `pi --offline`) disables every network probe. The n5-pro
+`PI_OFFLINE` defined at all (even `0`), or `pi --offline`, disables every
+network probe. The n5-pro
 default `172.31.250.3` is this host's own AWG address: if the overlay is down,
 local pi model access drops with it.
 

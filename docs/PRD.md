@@ -61,7 +61,19 @@ and a stale entry fails only at request time.
   speaks it). The file is `{ "servers": [ ... ], "unpriced"?: "warn" |
   "exclude" }`; unknown fields are rejected, ids must be unique, and
   `llama.cpp` and (in phase 1) `llamacpp` are reserved ids that validation
-  refuses. Merge is per server by `id`, field by field over the defaults.
+  refuses. The R4 servers always exist: a config entry with the same `id`
+  merges over them field by field (objects per key, arrays such as `overrides`
+  replace) and `enabled: false` is how one is switched off. A new `id` must
+  set `engine`, `baseUrl` and `apiKey`; `name` defaults to the id. `urlsByHost`
+  keys are lowercased, and two keys with the same first label are rejected
+  (R3's first-label match would be ambiguous). Example:
+  ```jsonc
+  { "servers": [
+      { "id": "halogen-flash-server", "enabled": false },
+      { "id": "llamacpp-test", "engine": "llamacpp",
+        "baseUrl": "http://127.0.0.1:8080/v1", "apiKey": "llama.cpp" } ],
+    "unpriced": "warn" }
+  ```
   `engine` is the adapter discriminator (`llamacpp | halogen`; `gufo` is
   rejected until phase 2). `apiKey` is mandatory (placeholder `llama.cpp`):
   omitting it makes pi prompt for a login instead of using the key file, and
@@ -96,10 +108,16 @@ and a stale entry fails only at request time.
 
 - **R6.** Per server, `GET <baseUrl>/<discovery.path>` with the refresh
   `signal` and a total per-server deadline (default 3000 ms, via
-  `AbortSignal.timeout`; Node's fetch has no separate connect timeout). All
+  `AbortSignal.timeout`; fetch exposes no per-connect timeout knob). All
   servers are probed in parallel. The 3000 ms deadline covers the `/models`
   request and every subsequent `/props` request for that server, combined
-  with `context.signal`. A network refresh is a no-op when a snapshot younger
+  with `context.signal`. The factory registers each provider with its
+  R3-resolved `baseUrl`, and the refresh phase uses `context.baseUrl` (that
+  registered endpoint), never a fresh host match, so discovery cannot diverge
+  from the URL streaming uses after a config edit; requests carry the
+  registered key (`context.credential.key` in the network phase, the config
+  `apiKey` in the factory); guard `context.credential?.type === "api_key"` as
+  the built-in does and skip the fetch when unconfigured. A network refresh is a no-op when a snapshot younger
   than the TTL (default 24 h) exists, unless forced. The factory has no
   `context.signal`: it uses
   its own timeout; under `PI_OFFLINE` the factory still registers the
@@ -113,10 +131,11 @@ and a stale entry fails only at request time.
   register a decision-only model as chat: skip it explicitly (legacy config
   can carry `classifiers`, but this extension ships no classifier
   implementation). A model with both `decisions` and `text` output is kept as
-  chat. Single-model mode
-  is detected by the absence of `status` in the `/v1/models` entries
-  (llama-server serves `/props` in single-model mode too): register that one
-  model and skip router semantics.
+  chat. A catalog whose sole entry has no `status` means single-model mode
+  (llama-server serves `/props` there too): register that model and skip
+  router semantics. Any other status-less catalog (mixed, or several entries)
+  is malformed and fails that server (R14). The built-in rejects any
+  status-less catalog, so single-model support is this extension's addition.
 - **R7a.** halogen-flash-server has no `status` field; it serves `/props` for
   the active profile only, and its adapter reads no template because thinking
   is API-side (`thinkingFormat: qwen`). Every id its `/v1/models` lists is the
@@ -130,20 +149,26 @@ and a stale entry fails only at request time.
   served with `--ctx-size 262144` report 1048576). Single-model mode has no
   `status`: take `contextWindow` from plain `/props`
   `default_generation_settings.n_ctx`. llama.cpp `maxTokens` defaults to
-  32768 (a deliberate pin; pi's docs example uses smaller values), clamped
+  32768 (a deliberate pin: the built-in uses `maxTokens: contextWindow`, and
+  pi's docs example uses smaller values), clamped
   to the resolved context window (a 4096-ctx single-model server cannot take
-  32768). halogen: `meta.n_ctx`/`max_model_len` → override
-  rule → default.
+  32768). halogen: `meta.n_ctx`, then `max_model_len` → override
+  rule → default. The rule sits below server-reported values deliberately; to
+  correct a wrong report use `models.json` `modelOverrides` (R21).
 - **R9.** Modalities are filtered to `text|image`. The chat template is queried
   only for loaded models (`/props?model=<id>&autoload=false`): llama.cpp
   answers 400 for unloaded presets, which means "no template", never a refresh
-  failure; in router mode plain `/props` carries none. `reasoning` comes from
+  failure; in router mode plain `/props` carries none. The `/props` requests
+  run in parallel under R6's deadline: a template missed under that deadline
+  degrades the model to `reasoning: false`, while a caller abort still stops
+  the refresh. `reasoning` comes from
   the override table or that template; a template-derived reasoning model gets
-  `thinkingFormat: qwen-chat-template` and a `thinkingLevelMap`, as the
-  built-in does. `maxTokens` never from trained context (halogen:
+  `thinkingFormat: qwen-chat-template` and the built-in's map
+  `{ off: "off", minimal: null, low: null, medium: "medium", high: null,
+  xhigh: null }`. `maxTokens` never from trained context (halogen:
   `max_tokens_default` 8192, not `max_tokens_cap` 262144).
 - **R10.** Server-reported metadata is used only where it is trustworthy
-  (ids, loaded status, `output_modalities`); everything else follows R8/R9.
+  (such as ids, loaded status and modalities); everything else follows R8/R9.
 - **R10a.** Per-engine emitted fields (the legacy path supplies no defaults,
   so every model carries all of pi's required fields):
 
@@ -157,10 +182,16 @@ and a stale entry fails only at request time.
   | cost | rule → unpriced sentinel | rule → unpriced sentinel |
   | compat | rule → the built-in llama.cpp baseline | rule → thinkingFormat "qwen" + pi's unknown-host defaults |
 
+  Every emitted model also carries `api: "openai-completions"`,
+  `provider: <server id>` and the server `baseUrl` (and is a chat model): the
+  legacy registration path adds these fields when it applies a definition, but
+  `context.publish` persists `AnyModel` entries that must already have them.
+
 ### Startup and refresh priming
 
 - **R11.** Honour `context.allowNetwork` and `PI_OFFLINE`: the cache-only
-  phase sends no request and uses no credential beyond `context.credential`.
+  phase sends no request and reads no key file (it may receive
+  `context.credential` but never uses it).
   It returns the in-memory list - including an empty one when the last
   successful answer was `data: []` - else `[...context.stored.models]` (a
   mutable copy; the stored array is readonly), else `[]`
@@ -176,10 +207,13 @@ and a stale entry fails only at request time.
   `PI_OFFLINE`; it can use only the config `apiKey`, and it publishes
   nothing), and the store written by `refreshModels` via
   `context.publish({ persist: { models, checkedAt } })`, restored from
-  `context.stored`. Discovery status persists in the extension's own state
-  file (`~/.pi/agent/pi-provider-local-state.json`, atomic write-and-rename:
-  `{ servers: { <id>: { checkedAt, ok, error } } }`); `ModelsStoreEntry` has no
-  `status` field and pi's store is never edited directly. `pi -p` and `--list-models` work
+  `context.stored`. `models` are complete runtime models (R10a): the store
+  holds `AnyModel` entries, which require `api`, `provider` and `baseUrl`.
+  Discovery status persists in the extension's own state directory
+  (`~/.pi/agent/pi-provider-local-state/<id>.json`, atomic write-and-rename:
+  `{ checkedAt, ok, error }`; one file per server, so concurrent writers never
+  lose another server's status); `ModelsStoreEntry` has no `status` field and
+  pi's store is never edited directly. `pi -p` and `--list-models` work
   in the same run because the factory registers the models. Across runs the
   store is seeded by any online network refresh (interactive startup,
   opening `/model`, running `/local`), never by `pi -p` alone (print mode is cache-only);
@@ -187,13 +221,17 @@ and a stale entry fails only at request time.
   registration from the extension): a failed server contributes no models but
   is still registered, is not recorded as an authoritative empty answer, and
   does not block the other servers. The in-memory list is the last successful in-process answer, with
-  an authoritative-empty flag.
+  an authoritative-empty flag. The factory prime never persists: when the
+  store is stale the startup refresh fetches again and persists, so an
+  interactive start costs two fetches (the fresh-store case still pays the
+  factory fetch, since the factory cannot see the store). Accepted.
 - **R13.** `/local` re-reads `pi-provider-local.json` for display only; changing
   servers, URLs, keys or `enabled` requires `/reload` (a refresh cannot
   reconcile registrations or auth). The refresh itself always re-fetches. It lists configured
   servers, the resolved URL, reachability, per-model metadata (name, cost,
-  context, maxTokens) and unmatched override rules, and forces a refresh with
-  `ctx.modelRegistry.refresh({ providers: [id], allowNetwork: true, force: true, signal })`
+  context, maxTokens) and unmatched override rules, and forces one refresh for
+  all enabled servers:
+  `ctx.modelRegistry.refresh({ providers: ids, allowNetwork: true, force: true, signal })`
   (the same registry path `/llama` uses, plus `force: true` so R6's TTL cannot
   gate a manual refresh), reporting `result.errors`. This is the single
   refresh path: it both fetches and persists. Re-registration is not an
@@ -225,18 +263,21 @@ and a stale entry fails only at request time.
 ### Overrides
 
 - **R18.** Rules support exact ids and globs, scoped per provider: `{ match,
-  fields }`. For each field, the first config rule that sets it wins, else the
-  first shipped rule. pi merges `cost` (per field, but `cost.tiers`
+  fields }`. `match` is a case-sensitive full-string glob (`*` any run, `?` one
+  character; ids are flat, so no `**`), and `fields` is a partial model
+  override using R19's fields. For each field, the first config rule that
+  sets it wins, else the first shipped rule. pi merges `cost` (per field, but `cost.tiers`
   wholesale), `compat`, `thinkingLevelMap`, `inputLimits`, `samplingParams`,
   `samplingParamsByThinkingLevel` and `promptCache` per field and replaces the
   rest; the extension does the same.
 - **R19.** The override table carries `cost`, `contextWindow`, `maxTokens`,
   `name`, `input`, `reasoning`, `thinkingLevelMap` and `compat` including
   `chatTemplateKwargs`. A model with no cost rule is `unpriced`: included by
-  default with a name marker and a warning in `/local` (a top-level setting in
+  default with `" (unpriced)"` appended to `name` and a warning in `/local` (a
+  top-level setting in
   the config file, `unpriced: "warn" | "exclude"`, can drop it). pi requires a cost object, so
-  it carries zeros; the name marker and the `/local` label are the
-  distinction, never a silent $0.
+  it carries zeros; the picker and `/local` show the marker, while pi's
+  footer prints the id and hides zero cost.
   `$var` values inside `chatTemplateKwargs` pass through verbatim.
   `modelOverrides` from `models.json` apply to chat models only.
 - **R20.** Ship, copied from `models.json` at migration and verified by the
@@ -291,10 +332,12 @@ and a stale entry fails only at request time.
 - Deleting the static model lists for these providers from `models.json` still
   lists every registered model in pi, including `pi -p` and `--list-models`
   in the same run as a prime, and in a later offline run only after an online
-  network refresh (opening `/model` or `/local`) has seeded the store.
+  network refresh (interactive startup, opening `/model` or running `/local`)
+  has seeded the store.
 - Loading a new model in the router makes it selectable after `/local`.
-- With `PI_OFFLINE` set (the only switch the factory sees), two down servers
-  add < 100 ms to startup.
+- With `PI_OFFLINE` set (the only switch the factory sees), the factory still
+  registers every provider and performs no fetch; without it, a down server
+  costs at most the 3000 ms deadline (all servers in parallel).
 - The factory prime is bounded: all servers in parallel, ≤ 3 s total, and that
   path (not only the cache-only refresh) is measured.
 - `/local` and a unit test of the model objects show today's cost, context and
