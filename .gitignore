@@ -1,0 +1,18 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+*.tgz
+.eslintcache
+.npmrc
+
+# .trail/ is committed on purpose: the graph and the learnings are team knowledge.
+
+# Credentials never belong in the tree.
+.env
+.env.*
+!.env.example
+auth.json
+*.pem
+*.p12
+*.key

@@ -1,0 +1,42 @@
+{
+  "name": "pi-provider-local",
+  "version": "0.0.1",
+  "description": "pi provider for local inference servers: llama.cpp, halogen-flash-server, Gufo",
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "provider",
+    "llama.cpp",
+    "halogen",
+    "gufo"
+  ],
+  "author": "Doncho N. Gunchev <dgunchev@gmail.com>",
+  "license": "MIT",
+  "type": "module",
+  "pi": {
+    "extensions": [
+      "./src/extension.ts"
+    ]
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "verify": "npm run typecheck && npm test"
+  },
+  "files": [
+    "src",
+    "docs",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "typescript": "^7.0.2"
+  }
+}

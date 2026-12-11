@@ -1,0 +1,280 @@
+# PRD: pi-provider-local
+
+## Summary
+
+A pi extension that registers the local OpenAI-compatible inference servers as
+model providers and discovers their models at runtime: llama.cpp first,
+halogen-flash-server second, Gufo later. It also owns the override table
+(thinking levels, chat-template kwargs, cost, limits) that today lives by hand
+in `~/.pi/agent/models.json`.
+
+pi's built-in `llama.cpp` extension already covers one router completely
+(`/models` + `/props` + `/llama` load/unload + decision classifiers). The
+genuine gaps this extension fills are: **two routers in one process**,
+**halogen-flash-server**, and **one override table across all of them**.
+
+- pi floor: 1.8.0. Node floor: 22.19.0.
+
+## Problem
+
+The local fleet is dynamic and host-specific:
+
+- llama.cpp routers load and unload models on demand; ms-s1-max serves `:7626`,
+  n5-pro its own router on `:8081`, and pi's built-in extension defaults to
+  `127.0.0.1:9931` with provider id `llama.cpp`.
+- halogen-flash-server serves every model as a profile from one instance
+  (`:8731`; engine `127.0.0.1:8730`): `/v1/models` returns only the active
+  profile, so a profile switch looks like models vanishing.
+- Gufo is the next engine (Strix Halo, OpenAI-compatible), not deployed yet.
+
+`models.json` currently pins static model lists per host plus long
+`modelOverrides` blocks. Every load, rename or host move means editing it again,
+and a stale entry fails only at request time.
+
+## Goals
+
+- Local providers appear in pi with no static model list in `models.json`.
+- The model list follows what the server reports, including load/unload.
+- The `modelOverrides` behavior (thinking levels, chat-template kwargs, cost,
+  limits) survives the move out of `models.json`.
+- Host-specific URLs are configuration, not code.
+- Starting pi with a server down is harmless and fast.
+
+## Non-goals
+
+- Starting, stopping, or restarting the servers (systemd and the quadlets own
+  that).
+- Downloading models (the llama.cpp `/llama` command already does it).
+- Cloud providers.
+- Reimplementing the built-in `llama.cpp` provider where it already fits.
+
+## Requirements
+
+### Configuration
+
+- **R1.** One JSONC config file, `~/.pi/agent/pi-provider-local.json`. Not
+  `settings.json`: `pi.getSettings()` is read-only and the file is pi-owned.
+- **R2.** Per server: `{ name, engine, baseUrl, urlsByHost?, apiKey, api?,
+  enabled, discovery: { path, timeoutMs, propsPath? }, overrides: [...] }`.
+  `api` defaults to `openai-completions` (everything here speaks it).
+  `engine` is the adapter discriminator (`llamacpp | halogen`; `gufo` is
+  rejected until phase 2). `apiKey` is mandatory (placeholder `llama.cpp`):
+  omitting it makes pi throw "no authentication method configured", and an
+  empty string registers as a configured empty key, so validation rejects
+  `""`. `enabled` defaults to true. `discovery.path` defaults to `models` and
+  is appended to `baseUrl`; `discovery.propsPath` defaults to `/props` and is
+  origin-relative. llama.cpp serves props at the server root (live:
+  `/v1/props` is 404, `/props` 200). A disabled server is skipped entirely: no
+  probe, no registration, no warning. Precedence: config > built-in defaults
+  (no environment tier until variables are actually defined). Validation
+  errors are reported through R16.
+- **R3.** Host matching: `os.hostname()` is lowercased and matched against
+  `urlsByHost` keys by full name and by first label, comparing the first labels
+  of both the hostname and the key; a key may be either form. No match falls
+  back to `baseUrl`. `/local` shows the resolved URL.
+- **R4.** Defaults: `llamacpp-n5` at `http://172.31.250.3:8081/v1`,
+  `halogen-flash-server` at `http://10.20.30.2:8731/v1` on n5-pro via
+  `urlsByHost` (the FQDN `n5-pro.lab.c00l.one` matches `n5-pro` through R3),
+  with `http://172.31.250.7:8731/v1` as `baseUrl` elsewhere. `172.31.250.3` is
+  this host's own AWG address, so the n5 default depends on the overlay being
+  up. The ms-s1-max `llamacpp` endpoint stays as it is - served from
+  `models.json` over generic `openai-completions` today - and is not owned by
+  this extension in phase 1.
+- **R5.** Coexist with the built-in `llama.cpp` provider: never unregister it,
+  and document in README.md which endpoint each provider id owns. If
+  `LLAMA_BASE_URL` points at the same router, the same models appear under two
+  provider ids - document that too.
+
+### Discovery
+
+- **R6.** Per server, `GET <baseUrl>/<discovery.path>` with the refresh
+  `signal` and a total per-server deadline (default 3000 ms, via
+  `AbortSignal.timeout`; Node's fetch has no separate connect timeout). All
+  servers are probed in parallel. The factory has no `context.signal`: it uses
+  its own timeout; under `PI_OFFLINE` the factory still registers the
+  providers but performs no fetch (a skipped registration would also skip the
+  cache-only restore in R11). The factory cannot
+  see the model store, so it has no freshness check; freshness belongs to
+  `refreshModels`.
+- **R7.** For llama.cpp, selection mirrors the built-in: register a model when
+  it is loaded or sleeping, or when the router autoloads
+  (`/props.models_autoload`) and the model is unloaded but not failed. Never
+  register a decision-only model as chat: skip it explicitly (legacy config
+  can carry `classifiers`, but this extension ships no classifier
+  implementation). A model with both `decisions` and `text` output is kept as
+  chat. Single-model mode
+  is detected by the absence of `status` in the `/v1/models` entries
+  (llama-server serves `/props` in single-model mode too): register that one
+  model and skip router semantics.
+- **R7a.** halogen-flash-server has no `status` field; it serves `/props` for
+  the active profile only, and its adapter reads no template because thinking
+  is API-side (`thinkingFormat: qwen`). Every id its `/v1/models` lists is the
+  active profile, so its adapter registers all of them. A profile switch is a
+  *successful* fetch returning a different single model; the other profiles
+  vanish silently by design (no error, no warning).
+- **R8.** Per-server adapters with an explicit metadata precedence. llama.cpp:
+  `meta.n_ctx` (reported for loaded models) → `status.args` `--ctx-size` (also
+  `-c`, `-ctx`) → override rule → conservative default (128000); `/v1/models`'
+  `context_length` is the trained window and is not used directly (presets
+  served with `--ctx-size 262144` report 1048576). Single-model mode has no
+  `status`: take `contextWindow` from plain `/props`
+  `default_generation_settings.n_ctx`. llama.cpp `maxTokens` defaults to
+  32768, clamped to the resolved context window (a 4096-ctx single-model
+  server cannot take 32768). halogen: `meta.n_ctx`/`max_model_len` → override
+  rule → default.
+- **R9.** Modalities are filtered to `text|image`. The chat template is queried
+  only for loaded models (`/props?model=<id>&autoload=false`): llama.cpp
+  answers 400 for unloaded presets, which means "no template", never a refresh
+  failure; in router mode plain `/props` carries none. `reasoning` comes from
+  the override table or that template; a template-derived reasoning model gets
+  `thinkingFormat: qwen-chat-template` and a `thinkingLevelMap`, as the
+  built-in does. `maxTokens` never from trained context (halogen:
+  `max_tokens_default` 8192, not `max_tokens_cap` 262144).
+- **R10.** Server-reported metadata is used only where it is trustworthy
+  (ids, loaded status, `output_modalities`); everything else follows R8/R9.
+
+### Startup and refresh priming
+
+- **R11.** Honour `context.allowNetwork` and `PI_OFFLINE`: the cache-only
+  phase sends no request and uses no credential beyond `context.credential`.
+  It returns the in-memory list - including an empty one when the last
+  successful answer was `data: []` - else `context.stored.models`, else `[]`
+  (`undefined` does not typecheck, and `[]` is equivalent when there is
+  neither memory nor store). The factory prime writes the in-memory list; a
+  failed server writes nothing (so `context.stored` is used); a 200 with
+  `data: []` sets the authoritative-empty flag. `PI_OFFLINE` counts as set
+  when it is defined at all (`!== undefined`), matching pi's model
+  networking, which treats `PI_OFFLINE=0` as offline too (pi's package/tool
+  managers accept only `1`/`true`/`yes`).
+- **R12.** Prime models two ways: an awaited fetch in the async extension
+  factory (the factory always registers; only the fetch is gated by
+  `PI_OFFLINE`; it can use only the config `apiKey`, and it publishes
+  nothing), and the store written by `refreshModels` via
+  `context.publish({ persist: { models, checkedAt } })`, restored from
+  `context.stored`; discovery status persists in a separate store key
+  (`ModelsStoreEntry` has no `status` field). `pi -p` and `--list-models` work
+  after the first prime because the factory registers the models; the store
+  keeps them across runs. The factory must never throw (a throw discards every
+  registration from the extension): a failed server contributes no models but
+  is still registered, is not recorded as an authoritative empty answer, and
+  does not block the other servers. The in-memory list is the last successful in-process answer, with
+  an authoritative-empty flag.
+- **R13.** `/local` re-reads `pi-provider-local.json`, lists configured
+  servers, the resolved URL, reachability, model counts and unmatched override
+  rules, and forces a refresh with
+  `ctx.modelRegistry.refresh({ providers: [id], allowNetwork: true, signal })`
+  (the path `/llama` uses), reporting `result.errors`. When re-registration
+  is used instead, the fresh list must be passed as `models` *and* written to
+  the in-memory list (R11's source), because `registerProvider` fires an
+  unawaited cache-only refresh.
+  Under `PI_OFFLINE` it reports the stored state without fetching. In the TUI
+  it uses `ctx.ui.notify`; with no UI it prints to stderr.
+
+### Failures
+
+- **R14.** On a failed fetch, **throw** so pi keeps the last published list and
+  shows its per-provider error. Never return `[]` on failure: for a legacy
+  provider the returned list replaces the live models.
+- **R15.** For a network refresh, an empty list is returned only when the
+  server answered 200 with `data: []` (the cache-only phase can return `[]`
+  with no server answer, R11).
+- **R16.** pi already shows "Could not refresh X; showing cached models" for a
+  failed provider refresh, so the extension reports only what pi does not:
+  per-server discovery status from `/local` (`ctx.ui.notify` in the TUI,
+  stderr in print mode), persisted as the last known status so a later startup
+  can show it. `refreshModels` has no UI context: it records status and never
+  renders it. A per-process flag prevents repeats. The same channel carries
+  validation errors and the unpriced-model warning (R19); there is no
+  "startup" ordering claim.
+- **R17.** pi already supersedes a provider's own refresh
+  (`supersedeProviderRefresh` aborts the previous controller). Any guard in
+  the extension only coalesces callers, which receive the same promise.
+
+### Overrides
+
+- **R18.** Rules support exact ids and globs, scoped per provider: `{ match,
+  fields }`. For each field, the first config rule that sets it wins, else the
+  first shipped rule. pi merges `cost` (per field, but `cost.tiers`
+  wholesale), `compat`, `thinkingLevelMap`, `inputLimits`, `samplingParams`,
+  `samplingParamsByThinkingLevel` and `promptCache` per field and replaces the
+  rest; the extension does the same.
+- **R19.** The override table carries `cost`, `contextWindow`, `maxTokens`,
+  `name`, `input`, `reasoning`, `thinkingLevelMap` and `compat` including
+  `chatTemplateKwargs`. A model with no cost rule is `unpriced`: included by
+  default with a name marker and a warning in `/local` (a setting,
+  `unpriced: "warn" | "exclude"`, can drop it). pi requires a cost object, so
+  it carries zeros; the name marker and the `/local` label are the
+  distinction, never a silent $0.
+  `$var` values inside `chatTemplateKwargs` pass through verbatim.
+  `modelOverrides` from `models.json` apply to chat models only.
+- **R20.** Ship, copied from `models.json` at migration and verified by the
+  R23 parity test: the full `llamacpp-n5` fleet rule set (per-id `name`,
+  `input`, `cost`, `contextWindow`, `maxTokens`, `reasoning`, and MiniCPM5's
+  `compat.thinkingFormat`/`chatTemplateKwargs`), the Qwen3.8/Qwen4 thinking
+  blocks, and per-profile halogen id rules carrying today's `name`, `input`,
+  `cost`, `contextWindow`, `maxTokens`, `reasoning`, `thinkingLevelMap` and
+  `compat.thinkingFormat` (three profiles with different cost tiers - one
+  glob would misprice two of them).
+- **R21.** `models.json` `modelOverrides` win over the extension, applied last
+  by pi. `models.json` `models` entries for a provider the extension owns are
+  discarded - document that. Keep the `models` entries until the extension is
+  enabled by default (they are the fallback when it fails to load), then
+  delete them and migrate `providers.llamacpp-n5` and
+  `providers.halogen-flash-server` to overrides-only stanzas in the same
+  change. Migration is manual, never done by the extension at runtime.
+
+### Packaging and quality
+
+- **R22.** `package.json` with `"keywords": ["pi-package"]`,
+  `"pi": {"extensions": ["./src/extension.ts"]}`, pi packages in
+  `peerDependencies: "*"` (add `@earendil-works/pi-ai` to peers and `PI_PKGS`
+  when the source imports it), a `tsconfig.json` with
+  `allowImportingTsExtensions` and `erasableSyntaxOnly` (`node --test` runs
+  `.ts` through type stripping), and `tests/`. `make setup` uses
+  `--legacy-peer-deps`; `make link` preflights `package.json`.
+- **R23.** Export the discovery and merge helpers as pure functions with an
+  injectable fetch/context (the factory itself registers providers), so they
+  are testable without booting pi. Tests against a mock HTTP server:
+  discovery, status/decision filtering, context precedence, override matching
+  and merge, down-server behavior (throw, list preserved), `allowNetwork:false`
+  (no request, no credential use), `PI_OFFLINE`, malformed JSON, single-model
+  mode, 401, truncated body, duplicate ids across providers, concurrent
+  refresh, store round-trip (publish → restart → `--list-models`),
+  re-registration (the fresh list, including an empty one, survives the
+  implicit cache-only refresh), and field-parity fixtures (name, input, cost,
+  limits, reasoning, thinkingLevelMap, compat) for both the `llamacpp-n5` and
+  halogen fleets.
+- **R24.** Every blocking call takes `signal`; no secrets or tokens are
+  logged.
+
+## Phases
+
+1. **halogen-flash-server** + **llamacpp-n5**.
+2. **Gufo** once its API surface is verified (models, embeddings, ASR, TTS,
+   reranking are separate model types).
+3. Optional: unify with the built-in `/llama` load/unload flow.
+
+## Success criteria
+
+- Deleting the static model lists for these providers from `models.json` still
+  lists every registered model in pi, including `pi -p` and `--list-models`
+  after one prime.
+- Loading a new model in the router makes it selectable after `/local`.
+- With `PI_OFFLINE` set (the only switch the factory sees), two down servers
+  add < 100 ms to startup.
+- The factory prime is bounded: all servers in parallel, ≤ 3 s total, and that
+  path (not only the cache-only refresh) is measured.
+- `/local` and a unit test of the model objects show today's cost, context and
+  maxTokens values for every configured model, except where R8 deliberately
+  corrects the context window.
+- The Qwen3.8/Qwen4 thinking levels are identical to today's, per model.
+- `/local` shows the resolved URL on this host, and a non-matching hostname
+  falls back to `baseUrl`.
+
+## Resolved questions
+
+- halogen-flash-server's `/v1/models` lists only the active profile (verified
+  2026-12-11: `halogen-qwen4-35b-a3b`); `/health` reports the profile, engine
+  version, `thinking_control` and `tool_calls`.
+- Gufo is not deployed; phase 2.
+- ms-s1-max stays with `models.json`/the built-in; phase 1 excludes it.
