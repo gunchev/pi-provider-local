@@ -64,8 +64,8 @@ and a stale entry fails only at request time.
   refuses. Merge is per server by `id`, field by field over the defaults.
   `engine` is the adapter discriminator (`llamacpp | halogen`; `gufo` is
   rejected until phase 2). `apiKey` is mandatory (placeholder `llama.cpp`):
-  omitting it makes pi throw "no authentication method configured", and an
-  empty string registers as a configured empty key, so validation rejects
+  omitting it makes pi prompt for a login instead of using the key file, and
+  an empty string registers as a configured empty key, so validation rejects
   `""`. `enabled` defaults to true. `discovery.path` defaults to `models` and
   is appended to `baseUrl`; `discovery.propsPath` defaults to `/props` and is
   origin-relative. llama.cpp serves props at the server root (live:
@@ -99,7 +99,9 @@ and a stale entry fails only at request time.
   `AbortSignal.timeout`; Node's fetch has no separate connect timeout). All
   servers are probed in parallel. The 3000 ms deadline covers the `/models`
   request and every subsequent `/props` request for that server, combined
-  with `context.signal`. The factory has no `context.signal`: it uses
+  with `context.signal`. A network refresh is a no-op when a snapshot younger
+  than the TTL (default 24 h) exists, unless forced. The factory has no
+  `context.signal`: it uses
   its own timeout; under `PI_OFFLINE` the factory still registers the
   providers but performs no fetch (a skipped registration would also skip the
   cache-only restore in R11). The factory cannot
@@ -147,12 +149,13 @@ and a stale entry fails only at request time.
 
   | field | llamacpp | halogen |
   | --- | --- | --- |
+  | name | rule → id | rule → id |
   | contextWindow | meta.n_ctx → --ctx-size/-c/-ctx → rule → 128000 | meta.n_ctx/max_model_len → rule → 262144 |
-  | maxTokens | rule → 32768, clamped to contextWindow | rule → max_tokens_default → 8192 |
+  | maxTokens | rule → 32768, always clamped to contextWindow | rule → max_tokens_default → 8192, always clamped |
   | input | modalities ∩ text,image → rule → ["text"] | same |
   | reasoning | rule → loaded /props template → false | rule |
   | cost | rule → unpriced sentinel | rule → unpriced sentinel |
-  | compat | rule → the built-in llama.cpp baseline | rule → qwen baseline |
+  | compat | rule → the built-in llama.cpp baseline | rule → thinkingFormat "qwen" + pi's unknown-host defaults |
 
 ### Startup and refresh priming
 
@@ -185,9 +188,9 @@ and a stale entry fails only at request time.
   is still registered, is not recorded as an authoritative empty answer, and
   does not block the other servers. The in-memory list is the last successful in-process answer, with
   an authoritative-empty flag.
-- **R13.** `/local` re-reads `pi-provider-local.json` for display and refresh
-  settings only; changing servers, URLs, keys or `enabled` requires `/reload`
-  (a refresh cannot reconcile registrations or auth). It lists configured
+- **R13.** `/local` re-reads `pi-provider-local.json` for display only; changing
+  servers, URLs, keys or `enabled` requires `/reload` (a refresh cannot
+  reconcile registrations or auth). The refresh itself always re-fetches. It lists configured
   servers, the resolved URL, reachability, per-model metadata (name, cost,
   context, maxTokens) and unmatched override rules, and forces a refresh with
   `ctx.modelRegistry.refresh({ providers: [id], allowNetwork: true, force: true, signal })`
@@ -213,7 +216,8 @@ and a stale entry fails only at request time.
   later run can show it. `refreshModels` has no UI context: it records status
   and never renders it. A per-process flag prevents repeats. The same channel
   carries the unpriced-model warning (R19). The factory has no ctx: config
-  validation errors go to `process.stderr` in every mode.
+  validation errors go to `process.stderr` in every mode, and the factory
+  prime records status in the state file directly (best effort).
 - **R17.** pi already supersedes a provider's own refresh
   (`supersedeProviderRefresh` aborts the previous controller). Any guard in
   the extension only coalesces callers, which receive the same promise.
