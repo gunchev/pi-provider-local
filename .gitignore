@@ -1,4 +1,8 @@
 node_modules/
+
+# npm install byproduct: make link supplies the pi peers, so a lockfile would
+# pin a machine-specific dependency tree.
+package-lock.json
 dist/
 coverage/
 *.tsbuildinfo
