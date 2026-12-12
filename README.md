@@ -4,17 +4,17 @@ A [pi](https://github.com/earendil-works/pi) extension that registers the local
 OpenAI-compatible inference servers on this network as model providers and
 discovers their models dynamically.
 
-> Status: skeleton. The product requirements live in [docs/PRD.md](docs/PRD.md);
-> reviews live in `docs/`.
+The product requirements live in [docs/PRD.md](docs/PRD.md); reviews live in
+`docs/`.
 
 ## Why
 
-The local servers (llama.cpp routers, halogen-flash-server, later Gufo) load and
-unload models at runtime, and every host reaches them on a different URL
-(overlay vs the 10 GbE link). Static model lists in `~/.pi/agent/models.json`
-drift, and hand-written per-family overrides (thinking levels, cost, limits) are
-easy to lose. This extension owns both: discovery from each server's
-`/v1/models` and the override table.
+The local servers (llama.cpp routers, later Gufo) load and unload models at
+runtime, and every host reaches them on a different URL (overlay vs the 10 GbE
+link). Static model lists in `~/.pi/agent/models.json` drift, and hand-written
+per-family overrides (thinking levels, cost, limits) are easy to lose. This
+extension owns both: discovery from each server's `/v1/models` and the override
+table.
 
 pi's built-in `llama.cpp` extension already covers one router (including
 `/llama` load/unload). The genuine gaps this extension fills are running two
@@ -32,28 +32,35 @@ routers in one process, halogen-flash-server, and the override table.
 If `LLAMA_BASE_URL` points at a router another provider already serves, the
 same models appear under two provider ids. That is expected, not a bug.
 
+## Shared library
+
+The generic provider-lifecycle pieces come from the sibling library
+[`pi-provider-kit`](../pi-provider-kit): glob matching, deadline/abort
+classification, fetch-JSON error handling, credential narrowing, complete model
+assembly, max-token clamping, the two-phase refresh bookkeeping and the mock
+HTTP server used by the tests. The local dependency is declared as
+`"pi-provider-kit": "file:../pi-provider-kit"`; `make setup` links the checkout
+into `node_modules`, and `make link` supplies pi itself. This extension keeps
+only its configuration loader, discovery adapters, override table, status files,
+report and provider registration.
+
 ## Layout
 
 ```text
 docs/PRD.md                                      product requirements
 docs/REVIEW-2026-12-11-deepseek-v4.1-flash.md     first review
-src/extension.ts                                 entry point (stub)
-tests/                                           test files
+src/extension.ts                                 factory, /local command, session notices
+src/config.ts                                    JSONC config, defaults, validation, host matching
+src/jsonc.ts                                     comment/trailing-comma tolerant JSON parser
+src/types.ts                                     types and constants
+src/rules.ts                                     shipped override tables, rule resolution and merges
+src/discovery.ts                                 per-engine discovery adapters
+src/refresh.ts                                   two-phase refreshModels body
+src/state.ts                                     per-server discovery status (atomic writes)
+src/report.ts                                    /local formatting
+tests/                                           mock-server tests
 Makefile                                         development entry points (make help)
 ```
-
-## Development
-
-```sh
-make setup      # npm install
-make link       # point node_modules at the installed pi (run last)
-make check      # typecheck + tests
-make help       # everything else
-```
-
-The layout and Makefile follow the sibling repo `pi-provider-opper` (local
-checkout: `../pi-provider-opper`), which shares the house style of
-`pi-kv-compact` and `pi-resource-guard`.
 
 ## Configuration
 
@@ -64,6 +71,33 @@ above. `/local` lists the servers, the resolved URL and the discovered models.
 network probe. The n5-pro
 default `172.31.250.3` is this host's own AWG address: if the overlay is down,
 local pi model access drops with it.
+
+An invalid config is reported on stderr and the shipped defaults are used, so a
+typo never leaves pi without local providers. Changing servers, URLs, keys or
+`enabled` requires `/reload`; `/local` re-reads the file for display only.
+
+### Migration from `models.json`
+
+`modelOverrides` in `models.json` still win: pi applies them last. `models`
+entries for a provider this extension owns (`llamacpp-n5`,
+`halogen-flash-server`) are discarded, because the extension replaces the
+provider's model list. Keep the `models` entries as a fallback until the
+extension is enabled by default; then delete them, and migrate the two
+providers to overrides-only stanzas in the same change. Migration is manual,
+never done by the extension at runtime.
+
+## Development
+
+```sh
+make setup      # npm install (local pi-provider-kit dependency)
+make link       # point node_modules at the installed pi (run last)
+make check      # typecheck + tests
+make help       # everything else
+```
+
+The layout and Makefile follow the sibling repo `pi-provider-opper` (local
+checkout: `../pi-provider-opper`), which shares the house style of
+`pi-kv-compact` and `pi-resource-guard`.
 
 ## License
 

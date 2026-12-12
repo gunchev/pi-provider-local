@@ -9,7 +9,7 @@ PI_HOME ?= $(HOME)/.pi/agent/install
 PI_VER ?= $$(cat "$(PI_HOME)/current-version" 2>/dev/null)
 # The pi packages the extension imports. Add one here when the source imports it,
 # so a missing peerDependency fails at `make link` instead of at runtime.
-PI_PKGS := pi-coding-agent
+PI_PKGS := pi-coding-agent pi-ai
 # 0.x is a pilot: publish under next. Pass TAG=latest for a stable release.
 TAG ?= next
 # The version a release target bumps to.

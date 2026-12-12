@@ -1,5 +1,263 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { hostname as systemHostname } from "node:os";
 
-export default function (_pi: ExtensionAPI) {
-  // Skeleton: the local provider registrations land here.
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import type {
+  ExtensionAPI,
+  ExtensionCommandContext,
+  ExtensionContext,
+  ProviderConfig,
+} from "@earendil-works/pi-coding-agent";
+
+import { configFilePath, loadConfig, resolveServerUrl, stateDirectory } from "./config.ts";
+import { discoverServer } from "./discovery.ts";
+import type { ReportModel, ReportServer } from "./report.ts";
+import { formatLocalReport } from "./report.ts";
+import { createProviderState, runRefresh } from "./refresh.ts";
+import type { ProviderState } from "./refresh.ts";
+import { rulesFor, resolveOverride, unmatchedUserRules } from "./rules.ts";
+import { readStatus, writeStatus } from "./state.ts";
+import type { DiscoveryStatus, FetchLike } from "./types.ts";
+
+const NAME = "pi-provider-local";
+
+export interface LocalProviderOptions {
+  /** Test seam; production uses `<agent dir>/pi-provider-local.json`. */
+  configPath?: string;
+  /** Test seam; production uses `<agent dir>/pi-provider-local-state`. */
+  stateDirectory?: string;
+  /** Test seam; production uses `os.hostname()`. */
+  hostname?: string;
+  /** Test seam; production uses the global fetch. */
+  fetch?: FetchLike;
+  /** Test seam; production uses `process.env` (PI_OFFLINE). */
+  env?: Record<string, string | undefined>;
+  /** Test seam; production uses `Date.now`. */
+  now?: () => number;
+  /** Diagnostics channel; production writes to stderr (PRD R16). */
+  stderr?: (text: string) => void;
+}
+
+interface Dependencies {
+  configPath: string;
+  stateDirectory: string;
+  hostname: string;
+  fetch: FetchLike;
+  env: Record<string, string | undefined>;
+  now: () => number;
+  stderr: (text: string) => void;
+}
+
+/**
+ * Registers the local OpenAI-compatible servers. The factory always registers
+ * every enabled server and primes models with one bounded fetch per server; it
+ * never throws, because a throw discards every registration from the extension
+ * (PRD R12).
+ */
+export default async function localProviderExtension(
+  pi: ExtensionAPI,
+  options: LocalProviderOptions = {},
+): Promise<void> {
+  const dependencies: Dependencies = {
+    configPath: options.configPath ?? configFilePath(getAgentDir()),
+    stateDirectory: options.stateDirectory ?? stateDirectory(getAgentDir()),
+    hostname: options.hostname ?? systemHostname(),
+    fetch: options.fetch ?? fetch,
+    env: options.env ?? process.env,
+    now: options.now ?? Date.now,
+    stderr: options.stderr ??
+      ((text) => {
+        try {
+          process.stderr.write(`${text}\n`);
+        } catch {
+          // A closed stderr must not turn a diagnostic into a factory failure.
+        }
+      }),
+  };
+  const offline = dependencies.env.PI_OFFLINE !== undefined;
+  let startupReported = false;
+
+  try {
+    const loaded = await loadConfig(dependencies.configPath);
+    for (const error of loaded.errors) dependencies.stderr(`${NAME}: ${error}`);
+    const file = loaded.config;
+    const enabled = file.servers.filter((server) => server.enabled);
+    const states = new Map<string, ProviderState>();
+    const urls = new Map<string, string>();
+    for (const server of enabled) {
+      states.set(server.id, createProviderState());
+      urls.set(server.id, resolveServerUrl(server, dependencies.hostname));
+    }
+    const primeFailures = new Map<string, string>();
+
+    const recordStatus = async (id: string, status: DiscoveryStatus): Promise<void> => {
+      try {
+        await writeStatus(dependencies.stateDirectory, id, status);
+      } catch {
+        // Status is a diagnostic, never a reason to fail discovery (PRD R16).
+      }
+    };
+
+    // Prime every enabled server in parallel (PRD R12). The factory prime writes
+    // the in-memory list and the status file; it never persists to the store, and
+    // a failed server contributes no models but is still registered.
+    await Promise.all(
+      enabled.map(async (server) => {
+        const state = states.get(server.id);
+        const baseUrl = urls.get(server.id);
+        if (!state || !baseUrl || offline) return;
+        try {
+          const result = await discoverServer(server, {
+            baseUrl,
+            apiKey: server.apiKey,
+            fetchImpl: dependencies.fetch,
+            unpriced: file.unpriced,
+          });
+          state.models = result.models;
+          state.unpriced = result.unpriced;
+          await recordStatus(server.id, { checkedAt: dependencies.now(), ok: true });
+        } catch (error) {
+          const reason = message(error);
+          primeFailures.set(server.id, reason);
+          await recordStatus(server.id, { checkedAt: dependencies.now(), ok: false, error: reason });
+        }
+      }),
+    );
+
+    for (const server of enabled) {
+      const state = states.get(server.id);
+      const baseUrl = urls.get(server.id);
+      if (!state || !baseUrl) continue;
+      const registration: ProviderConfig = {
+        name: server.name,
+        baseUrl,
+        apiKey: server.apiKey,
+        api: server.api,
+        models: state.models ?? [],
+        refreshModels: (context) =>
+          runRefresh(context, {
+            server,
+            registeredBaseUrl: baseUrl,
+            unpriced: file.unpriced,
+            state,
+            stateDirectory: dependencies.stateDirectory,
+            offline,
+            now: dependencies.now,
+            fetchImpl: dependencies.fetch,
+          }),
+      };
+      try {
+        pi.registerProvider(server.id, registration);
+      } catch (error) {
+        dependencies.stderr(`${NAME}: ${server.id}: registration failed: ${message(error)}`);
+      }
+    }
+
+    const emit = (ctx: Pick<ExtensionContext, "hasUI" | "ui">, text: string, type: "info" | "warning" = "info") => {
+      if (ctx.hasUI) ctx.ui.notify(text, type);
+      else dependencies.stderr(text);
+    };
+
+    const buildReport = async (ctx: ExtensionCommandContext): Promise<string> => {
+      // Display only: server/URL/key/enabled changes need /reload (PRD R13).
+      const current = await loadConfig(dependencies.configPath);
+      const display = current.config;
+      const refreshable = display.servers.filter((server) => server.enabled);
+      const errors = new Map<string, string>();
+      if (!offline && refreshable.length > 0) {
+        try {
+          // The single refresh path: force:true so the TTL cannot gate it; it persists too.
+          const result = await ctx.modelRegistry.refresh({
+            providers: refreshable.map((server) => server.id),
+            allowNetwork: true,
+            force: true,
+            signal: ctx.signal,
+          });
+          for (const [id, error] of result.errors) errors.set(id, message(error));
+        } catch (error) {
+          return `${NAME}: refresh failed: ${message(error)}`;
+        }
+      }
+
+      const servers: ReportServer[] = [];
+      const unpriced: string[] = [];
+      for (const server of display.servers) {
+        const models = ctx.modelRegistry.getModelsOfType("chat", server.id);
+        const ids = models.map((model) => model.id);
+        const rules = rulesFor(server);
+        if (server.enabled && display.unpriced === "warn") {
+          for (const id of ids) {
+            if (resolveOverride(rules, id).cost === undefined) unpriced.push(`${server.id}/${id}`);
+          }
+        }
+        const registered = ctx.modelRegistry.getProvider(server.id) !== undefined;
+        servers.push({
+          id: server.id,
+          enabled: server.enabled,
+          registered,
+          url: resolveServerUrl(server, dependencies.hostname),
+          reachable: server.enabled && registered && !offline ? !errors.has(server.id) : undefined,
+          error: errors.get(server.id),
+          lastStatus: await readStatus(dependencies.stateDirectory, server.id),
+          models: models.map((model): ReportModel => ({
+            id: model.id,
+            name: model.name,
+            cost: model.cost,
+            contextWindow: model.contextWindow,
+            maxTokens: model.maxTokens,
+          })),
+          unmatchedRules: server.enabled ? unmatchedUserRules(server, ids) : [],
+        });
+      }
+      const report = formatLocalReport({ hostname: dependencies.hostname, offline, servers, unpriced });
+      return current.errors.length > 0
+        ? [`${NAME}: invalid config ignored; shipped defaults in use:`, ...current.errors, report].join("\n")
+        : report;
+    };
+
+    try {
+      pi.registerCommand("local", {
+        description: "List local providers, URLs and models; force a catalog refresh",
+        handler: async (_args, ctx) => {
+          emit(ctx, await buildReport(ctx));
+        },
+      });
+    } catch (error) {
+      dependencies.stderr(`${NAME}: /local registration failed: ${message(error)}`);
+    }
+
+    const onSessionStart = (_event: unknown, ctx: ExtensionContext): void => {
+      // pi already reports failed provider refreshes; the factory prime's failures and
+      // the unpriced warning are ours to report, once per process (PRD R16, R19).
+      if (startupReported) return;
+      startupReported = true;
+      const notices: string[] = [];
+      if (primeFailures.size > 0) {
+        const failures = [...primeFailures].map(([id, error]) => `${id}: ${error}`);
+        notices.push(`${NAME}: discovery failed for ${failures.join("; ")}`);
+      }
+      if (file.unpriced === "warn") {
+        const unpriced = [...states].flatMap(([id, state]) => state.unpriced.map((model) => `${id}/${model}`));
+        if (unpriced.length > 0) {
+          notices.push(`${NAME}: no cost rule for ${unpriced.join(", ")}; priced at zero`);
+        }
+      }
+      if (notices.length > 0) emit(ctx, notices.join("\n"), "warning");
+    };
+    try {
+      pi.on("session_start", onSessionStart);
+    } catch (error) {
+      dependencies.stderr(`${NAME}: session_start registration failed: ${message(error)}`);
+    }
+  } catch (error) {
+    // The factory must never throw: a throw discards every registration (PRD R12).
+    dependencies.stderr(`${NAME}: startup failed: ${message(error)}`);
+  }
+}
+
+function message(error: unknown): string {
+  if (error instanceof Error) {
+    const cause = error.cause instanceof Error ? ` (${error.cause.message})` : "";
+    return `${error.message}${cause}`;
+  }
+  return String(error);
 }

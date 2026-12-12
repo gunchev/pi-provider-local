@@ -250,9 +250,10 @@ and a stale entry fails only at request time.
 - **R14.** On a failed fetch, **throw** so pi keeps the last published list and
   shows its per-provider error. Never return `[]` on failure: for a legacy
   provider the returned list replaces the live models.
-- **R15.** For a network refresh, an empty list is returned only when the
-  server answered 200 with `data: []` (the cache-only phase can return `[]`
-  with no server answer, R11).
+- **R15.** For a network refresh, `[]` is returned only for a successful
+  answer (the cache-only phase can return `[]` with no server answer, R11):
+  a 200 with `data: []`, or a 200 whose entries all filter out (no selectable
+  chat model). A failed fetch throws (R14).
 - **R16.** pi already shows "Could not refresh X; showing cached models" for a
   failed provider refresh, so the extension reports only what pi does not:
   per-server discovery status from `/local` (`ctx.ui.notify` in the TUI,
