@@ -92,6 +92,7 @@ never done by the extension at runtime.
 make setup      # npm install (local pi-provider-kit dependency)
 make link       # point node_modules at the installed pi (run last)
 make check      # typecheck + tests
+make e2e        # opt-in end-to-end: real pi + a sibling mock_llm checkout
 make help       # everything else
 ```
 

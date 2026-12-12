@@ -34,6 +34,7 @@ help:
 	@echo "    test:               run the tests"
 	@echo "    typecheck:          tsc --noEmit over the extension sources"
 	@echo "    check:              typecheck + test"
+	@echo "    e2e:                opt-in end-to-end test (real pi + mock_llm, needs a sibling checkout)"
 	@echo "    models:             list the models pi knows (cached or primed, not live)"
 	@echo
 	@echo "    graph:              refresh the trail graph (.trail/cache/) after big code changes"
@@ -90,6 +91,17 @@ typecheck:
 
 .PHONY: check
 check: typecheck test
+
+
+# Opt-in end-to-end test against a sibling mock_llm checkout (real pi + real HTTP).
+MOCK_LLM_DIR ?= $(TOP)/../mock_llm
+MOCK_LLM_PYTHON ?= $(MOCK_LLM_DIR)/.venv/bin/python
+
+.PHONY: e2e
+e2e:
+	@[ -x "$(MOCK_LLM_PYTHON)" ] || \
+		{ echo "Error: no mock_llm python at $(MOCK_LLM_PYTHON); set MOCK_LLM_DIR"; exit 1; }
+	MOCK_LLM_DIR="$(MOCK_LLM_DIR)" MOCK_LLM_PYTHON="$(MOCK_LLM_PYTHON)" node --test tests/e2e.test.ts
 
 
 .PHONY: models
