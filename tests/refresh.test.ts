@@ -198,6 +198,38 @@ test("a failed network refresh throws, keeps the last list and records the error
   assert.deepEqual(await readStatus(directory, server.id), { checkedAt: 7, ok: false, error: "server down" });
 });
 
+test("a status write failure never fails a good refresh or masks the discovery error", async (t) => {
+  const directory = await tempDir(t);
+  // A file where the state directory should be makes every status write fail.
+  const notADirectory = join(directory, "status-dir");
+  await writeFile(notADirectory, "", "utf8");
+  const server = testServer();
+
+  const state = createProviderState();
+  const { discover } = countingDiscover({ models: [chatModel("a")], unpriced: [] });
+  const models = await runRefresh(
+    context({ credential: { type: "api_key", key: "k" } }),
+    baseDeps(server, {
+      state,
+      discover,
+      stateDirectory: notADirectory,
+      recordStatus: undefined,
+    }),
+  );
+  assert.deepEqual(models.map((model) => model.id), ["a"]);
+  assert.equal(state.models?.length, 1, "a diagnostic write cannot fail a good refresh");
+
+  const failing = countingDiscover(new Error("server down"));
+  await assert.rejects(
+    runRefresh(
+      context({ credential: { type: "api_key", key: "k" } }),
+      baseDeps(server, { discover: failing.discover, stateDirectory: notADirectory, recordStatus: undefined }),
+    ),
+    /server down/u,
+    "the discovery error, not the status write error, reaches pi",
+  );
+});
+
 test("a caller abort records no status and rethrows", async () => {
   const server = testServer();
   const controller = new AbortController();

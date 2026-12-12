@@ -48,3 +48,17 @@ export async function writeStatus(directory: string, id: string, status: Discove
     throw error;
   }
 }
+
+/**
+ * Best-effort status write (PRD R16).
+ *
+ * Status is a diagnostic: a failed write must never fail a good refresh, and it
+ * must never replace the discovery error the failed branch is about to rethrow.
+ */
+export async function recordStatus(directory: string, id: string, status: DiscoveryStatus): Promise<void> {
+  try {
+    await writeStatus(directory, id, status);
+  } catch {
+    // Reporting a diagnostic is not worth losing the refresh for.
+  }
+}

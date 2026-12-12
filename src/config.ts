@@ -3,6 +3,8 @@ import { join } from "node:path";
 
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 
+import { describeError } from "pi-provider-kit";
+
 import { parseJsonc } from "./jsonc.ts";
 import type {
   CostOverride,
@@ -16,8 +18,24 @@ import type {
 } from "./types.ts";
 import { DEFAULT_DISCOVERY_TIMEOUT_MS } from "./types.ts";
 
-/** Phase 1 reserves the built-in and the models.json-owned id (PRD R2). */
-const RESERVED_PROVIDER_IDS: readonly string[] = ["llama.cpp", "llamacpp"];
+/**
+ * Provider ids pi already knows: pi-ai 1.8.0's built-in catalog, the built-in
+ * llama.cpp extension, and the Opper extension every local-fleet host has.
+ * Registering one would replace a real provider, so a config typo is refused.
+ */
+const BUILTIN_PROVIDER_IDS: readonly string[] = [
+  "amazon-bedrock", "ant-ling", "anthropic", "azure", "baseten", "cerebras",
+  "cloudflare-ai-gateway", "cloudflare-workers-ai", "deepseek", "fireworks", "github-copilot",
+  "google", "google-vertex", "groq", "huggingface", "kimi-coding", "meta", "minimax",
+  "minimax-cn", "mistral", "moonshotai", "moonshotai-cn", "nvidia", "openai", "openai-codex",
+  "opencode", "opencode-go", "openrouter", "qwen-token-plan", "qwen-token-plan-cn",
+  "qwen-token-plan-individual", "qwen-token-plan-individual-cn", "radius", "together",
+  "typesafe", "vercel-ai-gateway", "xai", "xiaomi", "xiaomi-token-plan-ams",
+  "xiaomi-token-plan-cn", "xiaomi-token-plan-sgp", "zai", "zai-coding-cn",
+];
+
+/** The built-in ids plus the ids this network's pi extensions own (PRD R2). */
+const RESERVED_PROVIDER_IDS: readonly string[] = ["llama.cpp", "llamacpp", "opper", ...BUILTIN_PROVIDER_IDS];
 
 const SUPPORTED_ENGINES: readonly Engine[] = ["llamacpp", "halogen"];
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
@@ -78,8 +96,9 @@ export interface LoadResult {
 
 /**
  * Reads and validates the config file. A missing file yields the shipped
- * defaults; any other read or validation error yields the shipped defaults and
- * reports the errors, so a typo never leaves pi without local providers.
+ * defaults; a JSON-level error yields the shipped defaults and reports it; a
+ * single invalid server entry falls back to that server's shipped default (or
+ * is dropped when custom) while the other entries still apply (PRD R2).
  */
 export async function loadConfig(path = configFilePath()): Promise<LoadResult> {
   let text: string;
@@ -87,22 +106,35 @@ export async function loadConfig(path = configFilePath()): Promise<LoadResult> {
     text = await readFile(path, "utf8");
   } catch (error) {
     if (errorCode(error) === "ENOENT") return { config: defaultConfig(), errors: [] };
-    return { config: defaultConfig(), errors: [`${path}: ${errorMessage(error)}`] };
+    return { config: defaultConfig(), errors: [`${path}: ${describeError(error)}`] };
   }
   try {
-    return { config: parseConfig(text, path), errors: [] };
+    return parseConfigLenient(text, path);
   } catch (error) {
-    return { config: defaultConfig(), errors: errorMessage(error).split("\n") };
+    return { config: defaultConfig(), errors: describeError(error).split("\n") };
   }
 }
 
-/** Parses and validates the config text, merging over the shipped defaults (PRD R2). */
+/** Strict form of {@link parseConfigLenient}, for tests and callers that must fail fast. */
 export function parseConfig(text: string, path = "<config>"): ProviderConfigFile {
+  const { config, errors } = parseConfigLenient(text, path);
+  if (errors.length > 0) throw new Error(errors.join("\n"));
+  return config;
+}
+
+/**
+ * Parses the config text and reports every problem without throwing.
+ *
+ * Only a JSON-level error is fatal. A server entry that fails validation is not
+ * merged: a shipped id keeps its default, a custom id disappears, and the rest
+ * of the file (including `enabled: false` and every other server) still applies.
+ */
+export function parseConfigLenient(text: string, path = "<config>"): LoadResult {
   let value: unknown;
   try {
     value = parseJsonc(text);
   } catch (error) {
-    throw new Error(`${path}: invalid JSON: ${errorMessage(error)}`);
+    throw new Error(`${path}: invalid JSON: ${describeError(error)}`);
   }
   if (!isRecord(value)) throw new Error(`${path}: expected a JSON object`);
   const issues: string[] = [];
@@ -139,13 +171,26 @@ export function parseConfig(text: string, path = "<config>"): ProviderConfigFile
         return;
       }
       provided.add(entry.id);
-      const server = parseServerEntry(entry, index, issues, where, merged.get(entry.id));
-      if (server) merged.set(server.id, server);
+      const entryIssues: string[] = [];
+      const server = parseServerEntry(entry, index, entryIssues, where, merged.get(entry.id));
+      if (server && entryIssues.length === 0) merged.set(server.id, server);
+      issues.push(...entryIssues);
     });
   }
 
-  if (issues.length > 0) throw new Error(issues.join("\n"));
-  return { servers: [...merged.values()], unpriced };
+  return { config: { servers: [...merged.values()], unpriced }, errors: issues };
+}
+
+/**
+ * Whether the config `apiKey` is a literal key the factory can send (PRD R2).
+ *
+ * pi resolves `!command` and `$ENV` forms before it hands a credential to a
+ * provider; the factory has no such resolver, so it must not send those forms as
+ * a bearer token. The registration still carries the form for pi.
+ */
+export function isLiteralApiKey(apiKey: string): boolean {
+  const value = apiKey.trim();
+  return value.length > 0 && !value.startsWith("!") && !value.startsWith("$");
 }
 
 /** R3: full-name match, else first-label match; no match falls back to baseUrl. */
@@ -671,12 +716,4 @@ function errorCode(error: unknown): string | undefined {
   if (typeof error !== "object" || error === null || !("code" in error)) return undefined;
   const code = (error as { code: unknown }).code;
   return typeof code === "string" ? code : undefined;
-}
-
-function errorMessage(error: unknown): string {
-  if (error instanceof Error) {
-    const cause = error.cause instanceof Error ? ` (${error.cause.message})` : "";
-    return `${error.message}${cause}`;
-  }
-  return String(error);
 }

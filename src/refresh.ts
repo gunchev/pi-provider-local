@@ -1,9 +1,9 @@
 import type { RefreshModelsContext } from "@earendil-works/pi-ai";
-import { apiKeyOf, callerAborted, isStoredFresh, publishCatalog, storedModels } from "pi-provider-kit";
+import { abortKind, apiKeyOf, isStoredFresh, publishCatalog, storedModels } from "pi-provider-kit";
 
 import { discoverServer } from "./discovery.ts";
 import type { DiscoveryResult } from "./discovery.ts";
-import { writeStatus } from "./state.ts";
+import { recordStatus } from "./state.ts";
 import type {
   DiscoveryStatus,
   FetchLike,
@@ -75,7 +75,7 @@ export async function runRefresh(context: RefreshModelsContext, deps: RefreshDep
   // Discovery follows the registered endpoint, never a fresh host match (PRD R6).
   const baseUrl = context.baseUrl ?? deps.registeredBaseUrl;
   const discover = deps.discover ?? discoverServer;
-  const recordStatus = deps.recordStatus ?? writeStatus;
+  const record = deps.recordStatus ?? recordStatus;
 
   const promise = (async (): Promise<LocalChatModel[]> => {
     try {
@@ -91,12 +91,13 @@ export async function runRefresh(context: RefreshModelsContext, deps: RefreshDep
       if (!published) return result.models;
       deps.state.models = result.models;
       deps.state.unpriced = result.unpriced;
-      await recordStatus(deps.stateDirectory, deps.server.id, { checkedAt, ok: true });
+      await record(deps.stateDirectory, deps.server.id, { checkedAt, ok: true });
       return result.models;
     } catch (error) {
-      // A caller abort (supersede) is not a failed check: record nothing (PRD R16/R17).
-      if (callerAborted(context.signal)) throw error;
-      await recordStatus(deps.stateDirectory, deps.server.id, {
+      // A caller abort (supersede or the caller's own deadline) is not a failed check:
+      // record nothing, and never let a status write mask the discovery error (PRD R16/R17).
+      if (abortKind(context.signal) !== "none") throw error;
+      await record(deps.stateDirectory, deps.server.id, {
         checkedAt: deps.now(),
         ok: false,
         error: message(error),

@@ -70,17 +70,68 @@ test("config rules win per field and the shipped table still fills the rest", ()
   });
 });
 
-test("only the first cost rule contributes, then cost merges per field", () => {
+test("object-valued fields merge key by key across matching rules", () => {
   const rules: OverrideRule[] = [
     { match: "*", fields: { cost: { input: 1 } } },
     { match: "*", fields: { cost: { output: 9, cacheRead: 9 } } },
   ];
   const fields = resolveOverride(rules, "x");
-  assert.deepEqual(fields.cost, { input: 1 });
-  const merged = mergeCost({ input: 0, output: 3, cacheRead: 0, cacheWrite: 0, tiers: undefined }, fields.cost);
+  assert.deepEqual(fields.cost, { input: 1, output: 9, cacheRead: 9 });
+  const merged = mergeCost({ input: 0, output: 3, cacheRead: 0, cacheWrite: 0 }, fields.cost);
   assert.equal(merged.input, 1);
-  assert.equal(merged.output, 3);
-  assert.equal(merged.cacheRead, 0);
+  assert.equal(merged.output, 9);
+  assert.equal(merged.cacheRead, 9);
+});
+
+test("a user cost rule corrects one rate and keeps the shipped rates", () => {
+  const server = testServer({
+    id: "llamacpp-n5",
+    overrides: [{ match: "Qwen4_*", fields: { cost: { input: 3 } } }],
+  });
+  const fields = resolveOverride(rulesFor(server), "Qwen4_35B-A3B-UD-Q4_K_XL-256K");
+  assert.deepEqual(fields.cost, { input: 3, output: 5, cacheRead: 0.1, cacheWrite: 1.25 });
+});
+
+test("cost tiers replace wholesale but a later rule cannot zero the earlier rates", () => {
+  const tiers = [{ input: 1, output: 2, cacheRead: 0, cacheWrite: 0, inputTokensAbove: 1000 }];
+  const rules: OverrideRule[] = [
+    { match: "*", fields: { cost: { input: 1, tiers } } },
+    { match: "*", fields: { cost: { input: 5, tiers: [{ ...tiers[0], inputTokensAbove: 2000 }] } } },
+  ];
+  const fields = resolveOverride(rules, "x");
+  assert.deepEqual(fields.cost, { input: 1, tiers });
+});
+
+test("a user compat rule keeps the shipped thinking settings", () => {
+  const server = testServer({
+    id: "llamacpp-n5",
+    overrides: [{ match: "Qwen4_*", fields: { compat: { thinkingFormat: "qwen" } } }],
+  });
+  const fields = resolveOverride(rulesFor(server), "Qwen4_35B-A3B-UD-Q4_K_XL-256K");
+  assert.equal(fields.compat?.thinkingFormat, "qwen");
+  // The shipped rule still supplies the kwargs the template reads.
+  assert.deepEqual(fields.compat?.chatTemplateKwargs, {
+    enable_thinking: { $var: "thinking.enabled" },
+    preserve_thinking: true,
+    reasoning_effort: { $var: "thinking.effort", omitWhenOff: true },
+  });
+});
+
+test("a user thinkingLevelMap rule keeps the shipped levels", () => {
+  const server = testServer({
+    id: "llamacpp-n5",
+    overrides: [{ match: "Qwen4_*", fields: { thinkingLevelMap: { off: "none" } } }],
+  });
+  const fields = resolveOverride(rulesFor(server), "Qwen4_35B-A3B-UD-Q4_K_XL-256K");
+  assert.deepEqual(fields.thinkingLevelMap, {
+    off: "none",
+    minimal: null,
+    low: "low",
+    medium: null,
+    high: "high",
+    xhigh: "xhigh",
+    max: null,
+  });
 });
 
 test("cost merges per field but tiers replace wholesale", () => {
@@ -163,4 +214,19 @@ test("unmatched diagnostics ignore shipped rules for inactive profiles", () => {
 
   const withUserRule = { overrides: [{ match: "Gone_*", fields: { reasoning: true } }] };
   assert.deepEqual(unmatchedUserRules(withUserRule, ids), ["Gone_*"]);
+});
+
+test("a partial user chatTemplateKwargs rule keeps the shipped keys", () => {
+  const server = testServer({
+    id: "llamacpp-n5",
+    overrides: [
+      { match: "Qwen4_*", fields: { compat: { chatTemplateKwargs: { preserve_thinking: false } } } },
+    ],
+  });
+  const fields = resolveOverride(rulesFor(server), "Qwen4_35B-A3B-UD-Q4_K_XL-256K");
+  assert.deepEqual(fields.compat?.chatTemplateKwargs, {
+    enable_thinking: { $var: "thinking.enabled" },
+    preserve_thinking: false,
+    reasoning_effort: { $var: "thinking.effort", omitWhenOff: true },
+  });
 });

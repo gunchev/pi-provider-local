@@ -1,5 +1,5 @@
 import type { ModelCost, OpenAICompletionsCompat, ThinkingLevelMap } from "@earendil-works/pi-ai";
-import { callerAborted, clampMaxTokens, completeModel, fetchJson, isTimeoutAbort, withDeadline } from "pi-provider-kit";
+import { abortKind, clampMaxTokens, completeModel, fetchJson, isTimeoutAbort, withDeadline } from "pi-provider-kit";
 
 import {
   HALOGEN_COMPAT,
@@ -107,8 +107,9 @@ export async function discoverServer(server: ServerConfig, options: DiscoverOpti
       return isRecord(props) ? props : undefined;
     } catch (error) {
       // A missed template or autoload probe degrades the model to no thinking
-      // support; a caller abort must still stop the refresh (PRD R9).
-      if (callerAborted(options.signal)) throw error;
+      // support; any abort of the caller signal - whatever its reason - must still
+      // stop the refresh (PRD R9).
+      if (abortKind(options.signal) !== "none") throw error;
       return undefined;
     }
   };

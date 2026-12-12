@@ -8,15 +8,15 @@ import type {
   ProviderConfig,
 } from "@earendil-works/pi-coding-agent";
 
-import { configFilePath, loadConfig, resolveServerUrl, stateDirectory } from "./config.ts";
+import { configFilePath, isLiteralApiKey, loadConfig, resolveServerUrl, stateDirectory } from "./config.ts";
 import { discoverServer } from "./discovery.ts";
 import type { ReportModel, ReportServer } from "./report.ts";
 import { formatLocalReport } from "./report.ts";
 import { createProviderState, runRefresh } from "./refresh.ts";
 import type { ProviderState } from "./refresh.ts";
 import { rulesFor, resolveOverride, unmatchedUserRules } from "./rules.ts";
-import { readStatus, writeStatus } from "./state.ts";
-import type { DiscoveryStatus, FetchLike } from "./types.ts";
+import { readStatus, recordStatus } from "./state.ts";
+import type { FetchLike } from "./types.ts";
 
 const NAME = "pi-provider-local";
 
@@ -89,14 +89,6 @@ export default async function localProviderExtension(
     }
     const primeFailures = new Map<string, string>();
 
-    const recordStatus = async (id: string, status: DiscoveryStatus): Promise<void> => {
-      try {
-        await writeStatus(dependencies.stateDirectory, id, status);
-      } catch {
-        // Status is a diagnostic, never a reason to fail discovery (PRD R16).
-      }
-    };
-
     // Prime every enabled server in parallel (PRD R12). The factory prime writes
     // the in-memory list and the status file; it never persists to the store, and
     // a failed server contributes no models but is still registered.
@@ -104,7 +96,8 @@ export default async function localProviderExtension(
       enabled.map(async (server) => {
         const state = states.get(server.id);
         const baseUrl = urls.get(server.id);
-        if (!state || !baseUrl || offline) return;
+        // pi resolves `!command`/`$ENV` keys itself; sending one as a bearer would be wrong (PRD R2).
+        if (!state || !baseUrl || offline || !isLiteralApiKey(server.apiKey)) return;
         try {
           const result = await discoverServer(server, {
             baseUrl,
@@ -114,11 +107,15 @@ export default async function localProviderExtension(
           });
           state.models = result.models;
           state.unpriced = result.unpriced;
-          await recordStatus(server.id, { checkedAt: dependencies.now(), ok: true });
+          await recordStatus(dependencies.stateDirectory, server.id, { checkedAt: dependencies.now(), ok: true });
         } catch (error) {
           const reason = message(error);
           primeFailures.set(server.id, reason);
-          await recordStatus(server.id, { checkedAt: dependencies.now(), ok: false, error: reason });
+          await recordStatus(
+            dependencies.stateDirectory,
+            server.id,
+            { checkedAt: dependencies.now(), ok: false, error: reason },
+          );
         }
       }),
     );
@@ -209,9 +206,12 @@ export default async function localProviderExtension(
         });
       }
       const report = formatLocalReport({ hostname: dependencies.hostname, offline, servers, unpriced });
-      return current.errors.length > 0
-        ? [`${NAME}: invalid config ignored; shipped defaults in use:`, ...current.errors, report].join("\n")
-        : report;
+      if (current.errors.length === 0) return report;
+      return [
+        `${NAME}: invalid config reported; shipped defaults apply where an entry was dropped:`,
+        ...current.errors,
+        report,
+      ].join("\n");
     };
 
     try {

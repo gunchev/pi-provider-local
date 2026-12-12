@@ -287,28 +287,76 @@ export function unmatchedUserRules(server: Pick<ServerConfig, "overrides">, ids:
 }
 
 /**
- * Resolves the override fields for one model id: for each field the first rule
- * that sets it wins, which makes config rules override the shipped table as long
- * as they come first (PRD R18).
+ * Resolves the override fields for one model id (PRD R18).
+ *
+ * Scalar fields take the first rule that sets them, so a config rule wins over
+ * the shipped table as long as it comes first. Object-valued fields (`cost`,
+ * `compat`, `thinkingLevelMap`) merge key by key across every matching rule,
+ * first rule wins each key: a user `{ cost: { input: 3 } }` rule corrects the
+ * input rate and keeps the shipped output/cache rates instead of zeroing them.
  */
 export function resolveOverride(rules: readonly OverrideRule[], id: string): ModelOverrideFields {
   const fields: ModelOverrideFields = {};
   for (const rule of rules) {
     if (!globMatch(rule.match, id)) continue;
-    if (fields.name === undefined && rule.fields.name !== undefined) fields.name = rule.fields.name;
-    if (fields.contextWindow === undefined && rule.fields.contextWindow !== undefined) {
-      fields.contextWindow = rule.fields.contextWindow;
-    }
-    if (fields.maxTokens === undefined && rule.fields.maxTokens !== undefined) fields.maxTokens = rule.fields.maxTokens;
-    if (fields.input === undefined && rule.fields.input !== undefined) fields.input = rule.fields.input;
-    if (fields.reasoning === undefined && rule.fields.reasoning !== undefined) fields.reasoning = rule.fields.reasoning;
-    if (fields.cost === undefined && rule.fields.cost !== undefined) fields.cost = rule.fields.cost;
-    if (fields.thinkingLevelMap === undefined && rule.fields.thinkingLevelMap !== undefined) {
-      fields.thinkingLevelMap = rule.fields.thinkingLevelMap;
-    }
-    if (fields.compat === undefined && rule.fields.compat !== undefined) fields.compat = rule.fields.compat;
+    takeScalars(fields, rule.fields, "name", "contextWindow", "maxTokens", "input", "reasoning");
+    mergeRuleCost(fields, rule.fields.cost);
+    mergeRuleThinkingLevelMap(fields, rule.fields.thinkingLevelMap);
+    mergeRuleCompat(fields, rule.fields.compat);
   }
   return fields;
+}
+
+function takeScalars<K extends keyof ModelOverrideFields>(
+  fields: ModelOverrideFields,
+  rule: ModelOverrideFields,
+  ...scalars: K[]
+): void {
+  for (const key of scalars) {
+    if (fields[key] === undefined && rule[key] !== undefined) fields[key] = rule[key];
+  }
+}
+
+/** `cost.tiers` replaces wholesale; every other rate settles per key (PRD R18). */
+function mergeRuleCost(fields: ModelOverrideFields, rule: CostOverride | undefined): void {
+  if (!rule) return;
+  const cost = (fields.cost ??= {});
+  for (const key of ["input", "output", "cacheRead", "cacheWrite", "imageOutput"] as const) {
+    if (cost[key] === undefined && rule[key] !== undefined) cost[key] = rule[key];
+  }
+  if (cost.tiers === undefined && rule.tiers !== undefined) cost.tiers = rule.tiers;
+}
+
+function mergeRuleThinkingLevelMap(fields: ModelOverrideFields, rule: ThinkingLevelMap | undefined): void {
+  if (!rule) return;
+  fields.thinkingLevelMap ??= {};
+  const map = fields.thinkingLevelMap as unknown as Record<string, unknown>;
+  for (const [level, value] of Object.entries(rule)) {
+    if (value !== undefined && map[level] === undefined) map[level] = value;
+  }
+}
+
+function mergeRuleCompat(fields: ModelOverrideFields, rule: OpenAICompletionsCompat | undefined): void {
+  if (!rule) return;
+  fields.compat ??= {};
+  const compat = fields.compat as unknown as Record<string, unknown>;
+  for (const [key, value] of Object.entries(rule)) {
+    if (value === undefined) continue;
+    if ((NESTED_COMPAT_KEYS as readonly string[]).includes(key)) {
+      // First rule wins each sub-key, like pi's per-field compat merge (PRD R18).
+      const existing = compat[key];
+      const existingIsObject = typeof existing === "object" && existing !== null;
+      const valueIsObject = typeof value === "object" && value !== null;
+      if (existingIsObject || valueIsObject) {
+        compat[key] = {
+          ...(valueIsObject ? (value as Record<string, unknown>) : {}),
+          ...(existingIsObject ? (existing as Record<string, unknown>) : {}),
+        };
+        continue;
+      }
+    }
+    if (compat[key] === undefined) compat[key] = value;
+  }
 }
 
 /** Rules whose glob matched none of the ids. */

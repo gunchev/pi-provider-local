@@ -6,6 +6,7 @@ import test from "node:test";
 import {
   DEFAULT_SERVERS,
   configFilePath,
+  isLiteralApiKey,
   loadConfig,
   parseConfig,
   resolveServerUrl,
@@ -181,6 +182,65 @@ test("reserved, duplicate and malformed ids are rejected", () => {
     /duplicate server id "dup"/u,
   );
   assert.throws(() => parseConfig(configText([{ id: "../evil", ...base }])), /"id" must be a provider id/u);
+});
+
+test("ids pi already knows are reserved, so a typo cannot replace a provider", () => {
+  const base = { engine: "llamacpp", baseUrl: "http://h/v1", apiKey: "k" };
+  for (const id of ["openai", "anthropic", "opper", "zai-coding-cn", "llama.cpp", "llamacpp"]) {
+    assert.throws(() => parseConfig(configText([{ id, ...base }])), /reserved provider id/u, id);
+  }
+  // A local id may still be prefixed with a built-in name.
+  assert.equal(parseConfig(configText([{ id: "openai-local", ...base }])).servers.length, 3);
+});
+
+test("one invalid entry falls back per server and the rest of the file still applies", async (t) => {
+  const directory = await tempDir(t);
+  const path = join(directory, "config.json");
+  await writeFile(
+    path,
+    JSON.stringify({
+      servers: [
+        { id: "halogen-flash-server", enabled: false },
+        { id: "llamacpp-test", engine: "llamacpp", baseUrl: "http://127.0.0.1:8080/v1", apiKey: "llama.cpp" },
+        { id: "broken", engine: "llamacpp", baseUrl: "not a url", apiKey: "k" },
+      ],
+    }),
+    "utf8",
+  );
+  const loaded = await loadConfig(path);
+  // The bad entry is dropped; the user's `enabled: false` and the custom server survive.
+  assert.deepEqual(loaded.config.servers.map((server) => server.id), [
+    "llamacpp-n5",
+    "halogen-flash-server",
+    "llamacpp-test",
+  ]);
+  assert.equal(loaded.config.servers[1].enabled, false);
+  assert.equal(loaded.config.servers[2].baseUrl, "http://127.0.0.1:8080/v1");
+  assert.equal(loaded.errors.length, 1);
+  assert.match(loaded.errors[0], /"broken".*"baseUrl" must be an absolute/u);
+});
+
+test("a shipped server with a bad field keeps its shipped default", async (t) => {
+  const directory = await tempDir(t);
+  const path = join(directory, "config.json");
+  await writeFile(
+    path,
+    JSON.stringify({ servers: [{ id: "halogen-flash-server", name: "bad", discovery: { timeoutMs: 0 } }] }),
+    "utf8",
+  );
+  const loaded = await loadConfig(path);
+  const halogen = loaded.config.servers.find((server) => server.id === "halogen-flash-server");
+  assert.equal(halogen?.name, "halogen-flash-server");
+  assert.equal(halogen?.discovery.timeoutMs, 3000);
+  assert.equal(loaded.errors.length, 1);
+});
+
+test("only a literal apiKey is sent by the factory", () => {
+  assert.equal(isLiteralApiKey("llama.cpp"), true);
+  assert.equal(isLiteralApiKey("  sk-local-123  "), true);
+  assert.equal(isLiteralApiKey("!cat $HOME/.pi/agent/bin/local.key"), false);
+  assert.equal(isLiteralApiKey("$LOCAL_API_KEY"), false);
+  assert.equal(isLiteralApiKey(""), false);
 });
 
 test("keys, engines, api and unpriced values are validated", () => {

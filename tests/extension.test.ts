@@ -249,10 +249,26 @@ test("PI_OFFLINE registers every provider without a single request", async (t) =
   assert.equal(await readStatus(join(directory, "state"), PROVIDER), undefined);
 });
 
-test("an invalid config is reported and the shipped defaults are registered", async (t) => {
+test("a pi-resolved apiKey form skips the factory fetch and still registers", async (t) => {
+  for (const apiKey of ["!cat $HOME/.pi/agent/bin/local.key", "$LOCAL_API_KEY"]) {
+    const { pi, mock } = await launch(t, {
+      handler: catalog([llamaEntry("model-a", { status: "loaded" })]),
+      config: (baseUrl) => routerConfig(baseUrl, { apiKey }),
+    });
+    assert.equal(pi.providers.length, 1, apiKey);
+    assert.equal(pi.providers[0].config.apiKey, apiKey, "the form is kept for pi to resolve");
+    assert.deepEqual(pi.providers[0].config.models, [], "the literal form is never sent as a bearer token");
+    assert.deepEqual(mock.requests, [], apiKey);
+  }
+});
+
+test("an invalid server entry is reported while the rest of the config still applies", async (t) => {
   const directory = await tempDir(t);
   const configPath = await writeConfigFile(directory, {
-    servers: [...SHIPPED_OFF, { id: PROVIDER, engine: "gufo" }],
+    servers: [
+      { id: "llamacpp-n5", enabled: false },
+      { id: PROVIDER, engine: "gufo" },
+    ],
   });
   const pi = fakePi();
   const stderr = captureStderr();
@@ -262,9 +278,10 @@ test("an invalid config is reported and the shipped defaults are registered", as
     env: { PI_OFFLINE: "1" },
     stderr: stderr.write,
   });
-  assert.deepEqual(pi.providers.map((provider) => provider.id).sort(), ["halogen-flash-server", "llamacpp-n5"]);
-  for (const provider of pi.providers) assert.deepEqual(provider.config.models, []);
-  assert.ok(stderr.lines.length >= 1);
+  // The typo drops only its own entry: the user's `enabled: false` and the other
+  // shipped server survive, instead of one typo resetting the whole file.
+  assert.deepEqual(pi.providers.map((provider) => provider.id), ["halogen-flash-server"]);
+  assert.deepEqual(pi.providers[0].config.models, []);
   assert.ok(stderr.lines.some((line) => line.includes('"gufo" is not supported until phase 2')));
   assert.ok(pi.commands.has("local"));
 });
@@ -591,7 +608,7 @@ test("/local reports invalid config and the shipped defaults it displays", async
   runtime.registerProvider(pi.providers[0].id, pi.providers[0].config);
   await settleRegistration(runtime);
   const report = await runLocal(pi, runtime);
-  assert.match(report, /invalid config ignored; shipped defaults in use/u);
+  assert.match(report, /invalid config reported; shipped defaults apply where an entry was dropped/u);
   assert.match(report, /llamacpp-n5/u);
 });
 

@@ -44,6 +44,22 @@ into `node_modules`, and `make link` supplies pi itself. This extension keeps
 only its configuration loader, discovery adapters, override table, status files,
 report and provider registration.
 
+### Publishing
+
+`pi-provider-kit` is a local `file:` dependency, so the publish order is fixed:
+
+1. Publish `pi-provider-kit` first, built to JavaScript plus `.d.ts`: plain Node
+   cannot type-strip a package that lives inside `node_modules`, so its
+   TypeScript exports are not installable by a published consumer.
+2. Replace `"pi-provider-kit": "file:../pi-provider-kit"` with a version range and
+   run `make check` again.
+3. Run `make publish`. The `guard-publish` prerequisite refuses any `file:`
+   dependency, because npm would publish that spec verbatim and every consumer
+   would fail to install this package.
+
+Until the kit is published and this extension is tested against it, this repo
+stays local.
+
 ## Layout
 
 ```text
@@ -59,6 +75,7 @@ src/refresh.ts                                   two-phase refreshModels body
 src/state.ts                                     per-server discovery status (atomic writes)
 src/report.ts                                    /local formatting
 tests/                                           mock-server tests
+tools/check-publish-deps.mjs                     refuses a local dependency at publish time
 Makefile                                         development entry points (make help)
 ```
 
@@ -72,9 +89,22 @@ network probe. The n5-pro
 default `172.31.250.3` is this host's own AWG address: if the overlay is down,
 local pi model access drops with it.
 
-An invalid config is reported on stderr and the shipped defaults are used, so a
-typo never leaves pi without local providers. Changing servers, URLs, keys or
-`enabled` requires `/reload`; `/local` re-reads the file for display only.
+The file is applied per server: an invalid entry is reported on stderr and falls
+back to that server's shipped default (a custom id is dropped) while every other
+entry, including `enabled: false`, still applies. Only invalid JSON falls back to
+the shipped defaults entirely, so a typo never leaves pi without local
+providers. Provider ids pi already knows - pi-ai's built-in catalog, the
+built-in `llama.cpp` extension, `llamacpp` and `opper` - are reserved and
+refused, so a typo cannot replace a real provider. `apiKey` may be a literal
+key, `!command` or `$ENV`; pi resolves the last two, and the factory skips its
+startup fetch for them instead of sending the form as a bearer token. Changing
+servers, URLs, keys or `enabled` requires `/reload`; `/local` re-reads the file
+for display only.
+
+Override rules merge field by field: a scalar takes the first matching rule and
+the object fields (`cost`, `compat`, `thinkingLevelMap`) merge key by key, so a
+rule that sets only `cost.input` keeps the shipped output and cache rates
+(`cost.tiers` replaces wholesale). See R18 in [docs/PRD.md](docs/PRD.md).
 
 ### Migration from `models.json`
 
