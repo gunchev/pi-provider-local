@@ -102,6 +102,7 @@ preflight:
 
 .PHONY: sync-pi
 sync-pi:
+	@[ -f "$(KIT_DIR)/tools/preflight.mjs" ] || { echo "Error: no $(KIT_DIR)/tools/preflight.mjs"; exit 1; }
 	node "$(KIT_DIR)/tools/preflight.mjs" --sync-pi
 
 
@@ -136,9 +137,8 @@ pack: check
 	npm pack --dry-run
 
 
-# Publish order: pi-provider-kit goes to npm first, built to JS + .d.ts (plain Node
-# cannot type-strip a package inside node_modules); only then do the consumers
-# replace `file:../pi-provider-kit` with a version range. tools/check-publish-deps.mjs
+# pi-provider-kit is a published version range (built to JS + .d.ts: plain Node
+# cannot type-strip a package inside node_modules). tools/check-publish-deps.mjs
 # refuses a `file:` spec, which npm would publish verbatim.
 .PHONY: guard-publish
 guard-publish:
