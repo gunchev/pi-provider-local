@@ -9,7 +9,9 @@ PI_HOME ?= $(HOME)/.pi/agent/install
 PI_VER ?= $$(cat "$(PI_HOME)/current-version" 2>/dev/null)
 # The pi packages the extension imports. Add one here when the source imports it,
 # so a missing peerDependency fails at `make link` instead of at runtime.
-PI_PKGS := pi-coding-agent
+PI_PKGS := pi-coding-agent pi-ai
+# The shared library stays a local `file:` dependency until it is published.
+KIT_DIR := $(TOP)/../pi-provider-kit
 # 0.x is a pilot: publish under next. Pass TAG=latest for a stable release.
 TAG ?= next
 # The version a release target bumps to.
@@ -34,12 +36,13 @@ help:
 	@echo "    test:               run the tests"
 	@echo "    typecheck:          tsc --noEmit over the extension sources"
 	@echo "    check:              typecheck + test"
+	@echo "    e2e:                opt-in end-to-end test (real pi + mock_llm, needs a sibling checkout)"
 	@echo "    models:             list the models pi knows (cached or primed, not live)"
 	@echo
 	@echo "    graph:              refresh the trail graph (.trail/cache/) after big code changes"
 	@echo
 	@echo "    pack:               show what the npm tarball would ship (dry run)"
-	@echo "    publish:            check + pack, then publish to npm (TAG=$(TAG))"
+	@echo "    publish:            check + pack, then publish to npm (TAG=$(TAG); refuses a file: dependency)"
 	@echo "    release:            check, bump, commit and tag a release (required: V=X.Y.Z)"
 	@echo
 	@echo "    clean:              clean the build tree"
@@ -88,8 +91,24 @@ typecheck:
 	npm run typecheck
 
 
+# The consumers resolve the kit through its dist/, so a stale build would test old code.
+.PHONY: kit-build
+kit-build:
+	$(MAKE) -C "$(KIT_DIR)" build
+
 .PHONY: check
-check: typecheck test
+check: kit-build typecheck test
+
+
+# Opt-in end-to-end test against a sibling mock_llm checkout (real pi + real HTTP).
+MOCK_LLM_DIR ?= $(TOP)/../mock_llm
+MOCK_LLM_PYTHON ?= $(MOCK_LLM_DIR)/.venv/bin/python
+
+.PHONY: e2e
+e2e:
+	@[ -x "$(MOCK_LLM_PYTHON)" ] || \
+		{ echo "Error: no mock_llm python at $(MOCK_LLM_PYTHON); set MOCK_LLM_DIR"; exit 1; }
+	MOCK_LLM_DIR="$(MOCK_LLM_DIR)" MOCK_LLM_PYTHON="$(MOCK_LLM_PYTHON)" node --test tests/e2e.test.ts
 
 
 .PHONY: models
@@ -108,8 +127,17 @@ pack: check
 	npm pack --dry-run
 
 
+# Publish order: pi-provider-kit goes to npm first, built to JS + .d.ts (plain Node
+# cannot type-strip a package inside node_modules); only then do the consumers
+# replace `file:../pi-provider-kit` with a version range. tools/check-publish-deps.mjs
+# refuses a `file:` spec, which npm would publish verbatim.
+.PHONY: guard-publish
+guard-publish:
+	node tools/check-publish-deps.mjs
+
+
 .PHONY: publish
-publish: pack
+publish: guard-publish pack
 	@npm whoami >/dev/null 2>&1 || { echo "Error: not logged in to npm."; exit 1; }
 	npm publish --tag "$(TAG)"
 

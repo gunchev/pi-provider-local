@@ -59,9 +59,15 @@ and a stale entry fails only at request time.
   `id` is the provider id (`llamacpp-n5`, `halogen-flash-server`); `name` is
   the display name. `api` defaults to `openai-completions` (everything here
   speaks it). The file is `{ "servers": [ ... ], "unpriced"?: "warn" |
-  "exclude" /* "warn" */ }`; unknown fields are rejected, ids must be unique, and
-  `llama.cpp` and (in phase 1) `llamacpp` are reserved ids that validation
-  refuses. The R4 servers always exist: a config entry with the same `id`
+  "exclude" /* "warn" */ }`; unknown fields are reported, ids must be unique,
+  and every id pi already knows is reserved and refused: pi-ai 1.8.0's built-in
+  provider catalog, the built-in `llama.cpp` extension, the ms-s1-max
+  `llamacpp` id and the `opper` extension. A typo therefore cannot replace a
+  real provider. The file is applied per server: an invalid entry is reported
+  and falls back to that server's shipped default (a custom id disappears)
+  while every other entry, including `enabled: false`, still applies; only
+  invalid JSON falls back to the shipped defaults entirely. The R4 servers
+  always exist: a config entry with the same `id`
   merges over them field by field (objects per key, arrays such as `overrides`
   replace) and `enabled: false` is how one is switched off. A new `id` must
   set `engine`, `baseUrl` and `apiKey`; `name` defaults to the id. `urlsByHost`
@@ -78,7 +84,10 @@ and a stale entry fails only at request time.
   rejected until phase 2). `apiKey` is mandatory (placeholder `llama.cpp`):
   omitting it makes pi prompt for a login instead of using the key file, and
   an empty string registers as a configured empty key, so validation rejects
-  `""`. `enabled` defaults to true. `discovery.path` defaults to `models` and
+  `""`. A `!command` or `$ENV` form is valid because pi resolves it before the
+  refresh; the factory cannot, so it skips its prime fetch for such a server
+  (R6) instead of sending the form as a bearer token. `enabled` defaults to
+  true. `discovery.path` defaults to `models` and
   is appended to `baseUrl`; `discovery.propsPath` defaults to `/props` and is
   origin-relative. llama.cpp serves props at the server root (live:
   `/v1/props` is 404, `/props` 200). A disabled server is skipped entirely: no
@@ -125,7 +134,8 @@ and a stale entry fails only at request time.
   `context.signal`: it uses
   its own timeout; under `PI_OFFLINE` the factory still registers the
   providers but performs no fetch (a skipped registration would also skip the
-  cache-only restore in R11). The factory cannot
+  cache-only restore in R11); it also skips the prime for a `!command`/`$ENV`
+  `apiKey`, which only pi can resolve (R2). The factory cannot
   see the model store, so it has no freshness check; freshness belongs to
   `refreshModels`.
 - **R7.** For llama.cpp, selection mirrors the built-in: register a model when
@@ -258,7 +268,9 @@ and a stale entry fails only at request time.
   failed provider refresh, so the extension reports only what pi does not:
   per-server discovery status from `/local` (`ctx.ui.notify` in the TUI,
   stderr in print mode), persisted as the last known status so `/local` in a
-  later run can show it. `refreshModels` has no UI context: it records status
+  later run can show it. Status writes are best effort in both phases (one
+  safe wrapper): a failed write can neither fail a good refresh nor replace
+  the discovery error the failed branch rethrows. `refreshModels` has no UI context: it records status
   and never renders it. A per-process flag prevents repeats. The same channel
   carries the unpriced-model warning (R19). The factory has no ctx: config
   validation errors go to `process.stderr` in every mode, and the factory
@@ -272,11 +284,15 @@ and a stale entry fails only at request time.
 - **R18.** Rules support exact ids and globs, scoped per provider: `{ match,
   fields }`. `match` is a case-sensitive full-string glob (`*` any run, `?` one
   character; ids are flat, so no `**`), and `fields` is a partial model
-  override using R19's fields. For each field, the first config rule that
-  sets it wins, else the first shipped rule. pi merges `cost` (per field, but `cost.tiers`
-  wholesale), `compat`, `thinkingLevelMap`, `inputLimits`, `samplingParams`,
-  `samplingParamsByThinkingLevel` and `promptCache` per field and replaces the
-  rest; the extension does the same.
+  override using R19's fields. A scalar field takes the first config rule that
+  sets it, else the first shipped rule. The object-valued fields (`cost`,
+  `compat`, `thinkingLevelMap`) merge key by key across every matching rule,
+  first rule wins each key, so a user `{ cost: { input: 3 } }` rule corrects one
+  rate and keeps the shipped output/cache rates instead of zeroing them;
+  `cost.tiers` still replaces wholesale. pi merges `cost` (per field, but
+  `cost.tiers` wholesale), `compat`, `thinkingLevelMap`, `inputLimits`,
+  `samplingParams`, `samplingParamsByThinkingLevel` and `promptCache` per field
+  and replaces the rest; the extension does the same.
 - **R19.** The override table carries `cost`, `contextWindow`, `maxTokens`,
   `name`, `input`, `reasoning`, `thinkingLevelMap` and `compat` including
   `chatTemplateKwargs`. A model with no cost rule is `unpriced`: included by
@@ -311,7 +327,12 @@ and a stale entry fails only at request time.
   when the source imports it), a `tsconfig.json` with
   `allowImportingTsExtensions` and `erasableSyntaxOnly` (`node --test` runs
   `.ts` through type stripping), and `tests/`. `make setup` uses
-  `--legacy-peer-deps`; `make link` preflights `package.json`.
+  `--legacy-peer-deps`; `make link` preflights `package.json`. The kit stays a
+  `file:../pi-provider-kit` dependency until it is published and this extension
+  is tested against it; `make publish` refuses a `file:` spec (npm would publish
+  it verbatim), so the kit goes first - compiled to JS + `.d.ts`, because Node
+  cannot type-strip inside `node_modules` - and the dependency becomes a version
+  range in a separate change.
 - **R23.** Export the discovery and merge helpers as pure functions with an
   injectable fetch/context (the factory itself registers providers), so they
   are testable without booting pi. Tests against a mock HTTP server:
