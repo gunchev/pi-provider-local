@@ -26,6 +26,7 @@
   },
   "files": [
     "src",
+    "CHANGELOG.md",
     "docs/PRD.md",
     "README.md",
     "LICENSE"

@@ -19,14 +19,14 @@ import type {
 import { DEFAULT_DISCOVERY_TIMEOUT_MS } from "./types.ts";
 
 /**
- * Provider ids pi already knows: pi-ai 1.8.0's built-in catalog, the built-in
- * llama.cpp extension, and the Opper extension every local-fleet host has.
+ * pi-ai 1.10.0's built-in provider catalog. The ids owned by this network's
+ * extensions (`llama.cpp`, `llamacpp`, `opper`) are added in RESERVED_PROVIDER_IDS.
  * Registering one would replace a real provider, so a config typo is refused.
  */
 const BUILTIN_PROVIDER_IDS: readonly string[] = [
   "amazon-bedrock", "ant-ling", "anthropic", "azure", "baseten", "cerebras",
   "cloudflare-ai-gateway", "cloudflare-workers-ai", "deepseek", "fireworks", "github-copilot",
-  "google", "google-vertex", "groq", "huggingface", "kimi-coding", "meta", "minimax",
+  "google", "google-ai-ultra", "google-vertex", "groq", "huggingface", "kimi-coding", "meta", "minimax",
   "minimax-cn", "mistral", "moonshotai", "moonshotai-cn", "nvidia", "openai", "openai-codex",
   "opencode", "opencode-go", "openrouter", "qwen-token-plan", "qwen-token-plan-cn",
   "qwen-token-plan-individual", "qwen-token-plan-individual-cn", "radius", "together",

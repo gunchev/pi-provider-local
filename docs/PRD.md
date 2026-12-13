@@ -60,7 +60,7 @@ and a stale entry fails only at request time.
   the display name. `api` defaults to `openai-completions` (everything here
   speaks it). The file is `{ "servers": [ ... ], "unpriced"?: "warn" |
   "exclude" /* "warn" */ }`; unknown fields are reported, ids must be unique,
-  and every id pi already knows is reserved and refused: pi-ai 1.8.0's built-in
+  and every id pi already knows is reserved and refused: pi-ai 1.10.0's built-in
   provider catalog, the built-in `llama.cpp` extension, the ms-s1-max
   `llamacpp` id and the `opper` extension. A typo therefore cannot replace a
   real provider. The file is applied per server: an invalid entry is reported
@@ -327,12 +327,11 @@ and a stale entry fails only at request time.
   when the source imports it), a `tsconfig.json` with
   `allowImportingTsExtensions` and `erasableSyntaxOnly` (`node --test` runs
   `.ts` through type stripping), and `tests/`. `make setup` uses
-  `--legacy-peer-deps`; `make link` preflights `package.json`. The kit stays a
-  `file:../pi-provider-kit` dependency until it is published and this extension
-  is tested against it; `make publish` refuses a `file:` spec (npm would publish
-  it verbatim), so the kit goes first - compiled to JS + `.d.ts`, because Node
-  cannot type-strip inside `node_modules` - and the dependency becomes a version
-  range in a separate change.
+  `--legacy-peer-deps`; `make link` preflights `package.json`. The kit is
+  published on npm and declared as a version range (`^0.1.1`); `make publish`
+  still refuses any `file:` spec (npm would publish it verbatim), and the kit
+  ships compiled JS + `.d.ts` because Node cannot type-strip inside
+  `node_modules`.
 - **R23.** Export the discovery and merge helpers as pure functions with an
   injectable fetch/context (the factory itself registers providers), so they
   are testable without booting pi. Tests against a mock HTTP server:

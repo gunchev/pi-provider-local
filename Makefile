@@ -10,8 +10,6 @@ PI_VER ?= $$(cat "$(PI_HOME)/current-version" 2>/dev/null)
 # The pi packages the extension imports. Add one here when the source imports it,
 # so a missing peerDependency fails at `make link` instead of at runtime.
 PI_PKGS := pi-coding-agent pi-ai
-# The shared library stays a local `file:` dependency until it is published.
-KIT_DIR := $(TOP)/../pi-provider-kit
 # 0.x is a pilot: publish under next. Pass TAG=latest for a stable release.
 TAG ?= next
 # The version a release target bumps to.
@@ -36,6 +34,8 @@ help:
 	@echo "    test:               run the tests"
 	@echo "    typecheck:          tsc --noEmit over the extension sources"
 	@echo "    check:              typecheck + test"
+	@echo "    preflight:          cross-repo release checks (pi version, sync, docs links)"
+	@echo "    sync-pi:            rewrite the tested-pi spans to the installed version"
 	@echo "    e2e:                opt-in end-to-end test (real pi + mock_llm, needs a sibling checkout)"
 	@echo "    models:             list the models pi knows (cached or primed, not live)"
 	@echo
@@ -91,13 +91,22 @@ typecheck:
 	npm run typecheck
 
 
-# The consumers resolve the kit through its dist/, so a stale build would test old code.
-.PHONY: kit-build
-kit-build:
-	$(MAKE) -C "$(KIT_DIR)" build
+# The shared preflight tool lives in the sibling kit checkout.
+KIT_DIR ?= $(TOP)/../pi-provider-kit
+
+.PHONY: preflight
+preflight:
+	@[ -f "$(KIT_DIR)/tools/preflight.mjs" ] || { echo "Error: no $(KIT_DIR)/tools/preflight.mjs"; exit 1; }
+	node "$(KIT_DIR)/tools/preflight.mjs"
+
+
+.PHONY: sync-pi
+sync-pi:
+	node "$(KIT_DIR)/tools/preflight.mjs" --sync-pi
+
 
 .PHONY: check
-check: kit-build typecheck test
+check: typecheck test
 
 
 # Opt-in end-to-end test against a sibling mock_llm checkout (real pi + real HTTP).

@@ -116,6 +116,8 @@ extension is enabled by default; then delete them, and migrate the two
 providers to overrides-only stanzas in the same change. Migration is manual,
 never done by the extension at runtime.
 
+Tested on pi <!-- tested-pi -->1.10.0<!-- /tested-pi --> (Node 22.19+).
+
 ## Development
 
 ```sh
@@ -129,6 +131,13 @@ make help       # everything else
 The layout and Makefile follow the sibling repo `pi-provider-opper` (local
 checkout: `../pi-provider-opper`), which shares the house style of
 `pi-kv-compact` and `pi-resource-guard`.
+
+## Roadmap
+
+- **1.0.0 - DoS protection and hardening.** Cap the maximum response size
+  accepted from `/v1/models` and `/props`, validate every server field
+  (context, max tokens, modalities, status, ids) against its range and length,
+  and reject oversized or adversarial payloads.
 
 ## License
 
