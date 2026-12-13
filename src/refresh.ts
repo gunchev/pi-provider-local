@@ -1,5 +1,5 @@
 import type { RefreshModelsContext } from "@earendil-works/pi-ai";
-import { abortKind, apiKeyOf, isStoredFresh, publishCatalog, storedModels } from "pi-provider-kit";
+import { abortKind, apiKeyOf, describeError, isStoredFresh, publishCatalog, storedModels } from "pi-provider-kit";
 
 import { discoverServer } from "./discovery.ts";
 import type { DiscoveryResult } from "./discovery.ts";
@@ -53,9 +53,10 @@ export interface RefreshDeps {
 export async function runRefresh(context: RefreshModelsContext, deps: RefreshDeps): Promise<LocalChatModel[]> {
   const ttlMs = deps.ttlMs ?? DEFAULT_CATALOG_TTL_MS;
   // The store this provider publishes holds exactly the chat models it owns, so
-  // the generic AnyModel copy is the same runtime shape stored above.
+  // the generic AnyModel copy is the same runtime shape stored above. pi gets a
+  // copy, never the array the in-memory state keeps.
   const currentList = (): LocalChatModel[] =>
-    deps.state.models ?? (storedModels(context) as LocalChatModel[]);
+    deps.state.models ? [...deps.state.models] : (storedModels(context) as LocalChatModel[]);
 
   // Cache-only phase (PRD R11): no request, no credential use.
   if (!context.allowNetwork) return currentList();
@@ -92,7 +93,8 @@ export async function runRefresh(context: RefreshModelsContext, deps: RefreshDep
       deps.state.models = result.models;
       deps.state.unpriced = result.unpriced;
       await record(deps.stateDirectory, deps.server.id, { checkedAt, ok: true });
-      return result.models;
+      // pi gets a copy: the state keeps its own array for the next cache-only phase.
+      return [...result.models];
     } catch (error) {
       // A caller abort (supersede or the caller's own deadline) is not a failed check:
       // record nothing, and never let a status write mask the discovery error (PRD R16/R17).
@@ -100,7 +102,7 @@ export async function runRefresh(context: RefreshModelsContext, deps: RefreshDep
       await record(deps.stateDirectory, deps.server.id, {
         checkedAt: deps.now(),
         ok: false,
-        error: message(error),
+        error: describeError(error),
       });
       // Never return []: for a legacy provider that would replace the live models (PRD R14).
       throw error;
@@ -117,12 +119,4 @@ export async function runRefresh(context: RefreshModelsContext, deps: RefreshDep
       deps.state.inflightSignal = undefined;
     }
   }
-}
-
-function message(error: unknown): string {
-  if (error instanceof Error) {
-    const cause = error.cause instanceof Error ? ` (${error.cause.message})` : "";
-    return `${error.message}${cause}`;
-  }
-  return String(error);
 }

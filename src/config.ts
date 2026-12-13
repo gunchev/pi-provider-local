@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 
-import { describeError } from "pi-provider-kit";
+import { describeError, validateCompat } from "pi-provider-kit";
 
 import { parseJsonc } from "./jsonc.ts";
 import type {
@@ -395,38 +395,6 @@ const RULE_FIELDS = [
 
 const COST_FIELDS = ["input", "output", "cacheRead", "cacheWrite", "imageOutput", "tiers"] as const;
 const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
-const COMPAT_FIELDS = [
-  "supportsStore",
-  "supportsDeveloperRole",
-  "supportsReasoningEffort",
-  "supportsUsageInStreaming",
-  "supportsFinishReason",
-  "maxTokensField",
-  "requiresToolResultName",
-  "requiresAssistantAfterToolResult",
-  "requiresNonNullAssistantContent",
-  "requiresToolsWithToolHistory",
-  "requiresThinkingAsText",
-  "requiresReasoningContentOnAssistantMessages",
-  "thinkingFormat",
-  "chatTemplateKwargs",
-  "chatTemplateArgs",
-  "openRouterRouting",
-  "vercelGatewayRouting",
-  "zaiToolStream",
-  "thinkingTokenBudgetField",
-  "supportsThinkingTokenBudget",
-  "supportsOpenAIGrammarTools",
-  "supportsMidConvoSystemMessages",
-  "supportsMidConvoToolAdditions",
-  "supportsStrictMode",
-  "cacheControlFormat",
-  "sendSessionAffinityHeaders",
-  "sessionAffinityFormat",
-  "promptCacheKeyMode",
-  "supportsLongCacheRetention",
-  "vllmPriority",
-] as const;
 
 function parseOverrideRule(
   value: unknown,
@@ -486,8 +454,9 @@ function parseOverrideRule(
     if (map) fields.thinkingLevelMap = map;
   }
   if (raw.compat !== undefined) {
-    const compat = parseCompat(raw.compat, `${label}: fields.compat`, at, issues);
-    if (compat) fields.compat = compat;
+    const result = validateCompat(raw.compat, `${label}: fields.compat`);
+    for (const issue of result.issues) issues.push(at(issue));
+    if (result.compat) fields.compat = result.compat;
   }
   return { match: value.match, fields };
 }
@@ -568,107 +537,6 @@ function parseThinkingLevelMap(
     else issues.push(at(`${label}.${key} must be a string or null`));
   }
   return map;
-}
-
-const BOOLEAN_COMPAT_FIELDS = new Set([
-  "supportsStore",
-  "supportsDeveloperRole",
-  "supportsReasoningEffort",
-  "supportsUsageInStreaming",
-  "supportsFinishReason",
-  "requiresToolResultName",
-  "requiresAssistantAfterToolResult",
-  "requiresNonNullAssistantContent",
-  "requiresToolsWithToolHistory",
-  "requiresThinkingAsText",
-  "requiresReasoningContentOnAssistantMessages",
-  "zaiToolStream",
-  "supportsThinkingTokenBudget",
-  "supportsOpenAIGrammarTools",
-  "supportsMidConvoSystemMessages",
-  "supportsMidConvoToolAdditions",
-  "supportsStrictMode",
-  "sendSessionAffinityHeaders",
-  "supportsLongCacheRetention",
-]);
-
-const ENUM_COMPAT_FIELDS: Readonly<Record<string, readonly string[] | undefined>> = {
-  maxTokensField: ["max_completion_tokens", "max_tokens"],
-  thinkingFormat: [
-    "ant-ling",
-    "baseten",
-    "chat-template",
-    "deepseek",
-    "openai",
-    "openrouter",
-    "qwen",
-    "qwen-chat-template",
-    "string-thinking",
-    "together",
-    "zai",
-  ],
-  thinkingTokenBudgetField: ["thinking_budget", "thinking_budget_tokens", "thinking_token_budget"],
-  cacheControlFormat: ["anthropic"],
-  sessionAffinityFormat: ["openai", "openai-nosession", "openrouter"],
-  promptCacheKeyMode: ["auto", "disabled", "enabled"],
-};
-
-const OBJECT_COMPAT_FIELDS = new Set(["openRouterRouting", "vercelGatewayRouting"]);
-
-function parseCompat(
-  value: unknown,
-  label: string,
-  at: (detail: string) => string,
-  issues: string[],
-): ModelOverrideFields["compat"] | undefined {
-  if (!isRecord(value)) {
-    issues.push(at(`${label} must be an object`));
-    return undefined;
-  }
-  for (const [key, entry] of Object.entries(value)) {
-    if (!(COMPAT_FIELDS as readonly string[]).includes(key)) {
-      issues.push(at(`${label}: unknown field "${key}"`));
-      continue;
-    }
-    if (BOOLEAN_COMPAT_FIELDS.has(key)) {
-      if (typeof entry !== "boolean") issues.push(at(`${label}.${key} must be a boolean`));
-      continue;
-    }
-    const allowed = ENUM_COMPAT_FIELDS[key];
-    if (allowed) {
-      if (typeof entry !== "string" || !allowed.includes(entry)) {
-        issues.push(at(`${label}.${key} must be one of ${allowed.join(", ")}`));
-      }
-      continue;
-    }
-    if (OBJECT_COMPAT_FIELDS.has(key)) {
-      if (!isRecord(entry)) issues.push(at(`${label}.${key} must be an object`));
-      continue;
-    }
-    if (key === "vllmPriority" && !(typeof entry === "number" && Number.isFinite(entry))) {
-      issues.push(at(`${label}.vllmPriority must be a number`));
-    }
-  }
-  for (const key of ["chatTemplateKwargs", "chatTemplateArgs"] as const) {
-    const raw = value[key];
-    if (raw === undefined || !isRecord(raw)) continue;
-    for (const [name, entry] of Object.entries(raw)) {
-      if (!isChatTemplateValue(entry)) issues.push(at(`${label}.${key}.${name} is not a template value`));
-    }
-  }
-  return value as ModelOverrideFields["compat"];
-}
-
-function isChatTemplateValue(value: unknown): boolean {
-  if (value === null || typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
-    return true;
-  }
-  if (!isRecord(value)) return false;
-  const variable = value.$var;
-  return (
-    (variable === "thinking.budget" || variable === "thinking.effort" || variable === "thinking.enabled") &&
-    (value.omitWhenOff === undefined || typeof value.omitWhenOff === "boolean")
-  );
 }
 
 function hasUserinfo(value: unknown): boolean {

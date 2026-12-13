@@ -7,6 +7,7 @@ import type {
   ExtensionContext,
   ProviderConfig,
 } from "@earendil-works/pi-coding-agent";
+import { describeError } from "pi-provider-kit";
 
 import { configFilePath, isLiteralApiKey, loadConfig, resolveServerUrl, stateDirectory } from "./config.ts";
 import { discoverServer } from "./discovery.ts";
@@ -109,7 +110,7 @@ export default async function localProviderExtension(
           state.unpriced = result.unpriced;
           await recordStatus(dependencies.stateDirectory, server.id, { checkedAt: dependencies.now(), ok: true });
         } catch (error) {
-          const reason = message(error);
+          const reason = describeError(error);
           primeFailures.set(server.id, reason);
           await recordStatus(
             dependencies.stateDirectory,
@@ -145,7 +146,7 @@ export default async function localProviderExtension(
       try {
         pi.registerProvider(server.id, registration);
       } catch (error) {
-        dependencies.stderr(`${NAME}: ${server.id}: registration failed: ${message(error)}`);
+        dependencies.stderr(`${NAME}: ${server.id}: registration failed: ${describeError(error)}`);
       }
     }
 
@@ -169,9 +170,9 @@ export default async function localProviderExtension(
             force: true,
             signal: ctx.signal,
           });
-          for (const [id, error] of result.errors) errors.set(id, message(error));
+          for (const [id, error] of result.errors) errors.set(id, describeError(error));
         } catch (error) {
-          return `${NAME}: refresh failed: ${message(error)}`;
+          return `${NAME}: refresh failed: ${describeError(error)}`;
         }
       }
 
@@ -222,7 +223,7 @@ export default async function localProviderExtension(
         },
       });
     } catch (error) {
-      dependencies.stderr(`${NAME}: /local registration failed: ${message(error)}`);
+      dependencies.stderr(`${NAME}: /local registration failed: ${describeError(error)}`);
     }
 
     const onSessionStart = (_event: unknown, ctx: ExtensionContext): void => {
@@ -246,18 +247,10 @@ export default async function localProviderExtension(
     try {
       pi.on("session_start", onSessionStart);
     } catch (error) {
-      dependencies.stderr(`${NAME}: session_start registration failed: ${message(error)}`);
+      dependencies.stderr(`${NAME}: session_start registration failed: ${describeError(error)}`);
     }
   } catch (error) {
     // The factory must never throw: a throw discards every registration (PRD R12).
-    dependencies.stderr(`${NAME}: startup failed: ${message(error)}`);
+    dependencies.stderr(`${NAME}: startup failed: ${describeError(error)}`);
   }
-}
-
-function message(error: unknown): string {
-  if (error instanceof Error) {
-    const cause = error.cause instanceof Error ? ` (${error.cause.message})` : "";
-    return `${error.message}${cause}`;
-  }
-  return String(error);
 }

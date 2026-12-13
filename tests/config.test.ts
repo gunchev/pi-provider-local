@@ -338,6 +338,14 @@ test("override rules validate their field types", () => {
     () => parseConfig(build({ compat: { chatTemplateKwargs: { enable_thinking: { $var: "thinking.nope" } } } })),
     /is not a template value/u,
   );
+  assert.throws(
+    () => parseConfig(build({ compat: { chatTemplateKwargs: "nope" } })),
+    /chatTemplateKwargs must be an object/u,
+  );
+  assert.throws(
+    () => parseConfig(build({ compat: { chatTemplateArgs: 3 } })),
+    /chatTemplateArgs must be an object/u,
+  );
 
   const config = parseConfig(
     build({

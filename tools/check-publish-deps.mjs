@@ -5,7 +5,7 @@
  * so a consumer would get a dependency it cannot install. The kit must be
  * published first - built to JS + .d.ts, because plain Node cannot type-strip a
  * package inside node_modules - and only then do the consumers declare a
- * version range. Run from `make publish`, which calls this before packing.
+ * version range. Run from `make publish` and from npm's `prepublishOnly` hook.
  */
 import { readFileSync } from "node:fs";
 

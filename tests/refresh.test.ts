@@ -68,6 +68,7 @@ test("cache-only returns the in-memory list without a request or credential read
   const models = await runRefresh(context({ allowNetwork: false, credential }), baseDeps(server, { state, discover }));
   assert.equal(calls(), 0);
   assert.deepEqual(models.map((model) => model.id), ["cached"]);
+  assert.notEqual(models, state.models, "pi gets a copy, not the array the state keeps");
 });
 
 test("cache-only keeps an authoritative empty answer", async () => {
@@ -148,6 +149,7 @@ test("network refresh publishes the catalog, memory and status", async (t) => {
   );
   assert.deepEqual(models.map((model) => model.id), ["a", "b"]);
   assert.equal(state.models?.length, 2);
+  assert.notEqual(models, state.models, "pi gets a copy, not the array the state keeps");
   assert.deepEqual(state.unpriced, ["b"]);
   assert.equal(publications.length, 1);
   assert.deepEqual(publications[0].persist?.models.map((model) => model.id), ["a", "b"]);

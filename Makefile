@@ -10,6 +10,8 @@ PI_VER ?= $$(cat "$(PI_HOME)/current-version" 2>/dev/null)
 # The pi packages the extension imports. Add one here when the source imports it,
 # so a missing peerDependency fails at `make link` instead of at runtime.
 PI_PKGS := pi-coding-agent pi-ai
+# The shared library stays a local `file:` dependency until it is published.
+KIT_DIR := $(TOP)/../pi-provider-kit
 # 0.x is a pilot: publish under next. Pass TAG=latest for a stable release.
 TAG ?= next
 # The version a release target bumps to.
@@ -89,8 +91,13 @@ typecheck:
 	npm run typecheck
 
 
+# The consumers resolve the kit through its dist/, so a stale build would test old code.
+.PHONY: kit-build
+kit-build:
+	$(MAKE) -C "$(KIT_DIR)" build
+
 .PHONY: check
-check: typecheck test
+check: kit-build typecheck test
 
 
 # Opt-in end-to-end test against a sibling mock_llm checkout (real pi + real HTTP).
