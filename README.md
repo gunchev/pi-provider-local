@@ -7,6 +7,17 @@ discovers their models dynamically.
 The product requirements live in [docs/PRD.md](docs/PRD.md); reviews live in
 `docs/`.
 
+## Setup
+
+1. Install it: `pi install npm:pi-provider-local` (or `pi -e ./src/extension.ts`
+   while developing). It loads automatically once installed; `pi config`
+   enables or disables it, and `/reload` applies a change.
+2. Configure the servers only if the shipped defaults do not fit
+   (`~/.pi/agent/pi-provider-local.json`, see [Configuration](#configuration));
+   zero configuration works.
+3. Start pi, run `/local` to see each server's resolved URL, status and
+   discovered models and to force a refresh, then pick a model with `/model`.
+
 ## Why
 
 The local servers (llama.cpp routers, later Gufo) load and unload models at
@@ -38,27 +49,16 @@ The generic provider-lifecycle pieces come from the sibling library
 [`pi-provider-kit`](../pi-provider-kit): glob matching, deadline/abort
 classification, fetch-JSON error handling, credential narrowing, complete model
 assembly, max-token clamping, the two-phase refresh bookkeeping and the mock
-HTTP server used by the tests. The local dependency is declared as
-`"pi-provider-kit": "file:../pi-provider-kit"`; `make setup` links the checkout
-into `node_modules`, and `make link` supplies pi itself. This extension keeps
-only its configuration loader, discovery adapters, override table, status files,
-report and provider registration.
+HTTP server used by the tests. It is published on npm and declared here as
+`^0.1.1`; `make setup` installs it and `make link` supplies pi itself. This
+extension keeps only its configuration loader, discovery adapters, override
+table, status files, report and provider registration.
 
 ### Publishing
 
-`pi-provider-kit` is a local `file:` dependency, so the publish order is fixed:
-
-1. Publish `pi-provider-kit` first, built to JavaScript plus `.d.ts`: plain Node
-   cannot type-strip a package that lives inside `node_modules`, so its
-   TypeScript exports are not installable by a published consumer.
-2. Replace `"pi-provider-kit": "file:../pi-provider-kit"` with a version range and
-   run `make check` again.
-3. Run `make publish`. The `guard-publish` prerequisite refuses any `file:`
-   dependency, because npm would publish that spec verbatim and every consumer
-   would fail to install this package.
-
-Until the kit is published and this extension is tested against it, this repo
-stays local.
+`make publish` runs the tests and packs the tarball; `guard-publish` refuses any
+`file:`/`link:`/`workspace:` dependency (npm would publish it verbatim). Bump
+with `make V=X.Y.Z release` and publish with `make publish`.
 
 ## Layout
 
@@ -119,7 +119,7 @@ never done by the extension at runtime.
 ## Development
 
 ```sh
-make setup      # npm install (local pi-provider-kit dependency)
+make setup      # npm install (the published pi-provider-kit)
 make link       # point node_modules at the installed pi (run last)
 make check      # typecheck + tests
 make e2e        # opt-in end-to-end: real pi + a sibling mock_llm checkout
