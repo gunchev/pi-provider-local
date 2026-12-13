@@ -34,7 +34,7 @@
     "node": ">=22.19.0"
   },
   "dependencies": {
-    "pi-provider-kit": "file:../pi-provider-kit"
+    "pi-provider-kit": "^0.1.1"
   },
   "peerDependencies": {
     "@earendil-works/pi-ai": "*",
