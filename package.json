@@ -1,6 +1,6 @@
 {
   "name": "pi-provider-local",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "pi provider for local inference servers: llama.cpp, halogen-flash-server, Gufo",
   "keywords": [
     "pi-package",
