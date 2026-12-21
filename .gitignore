@@ -20,3 +20,6 @@ auth.json
 *.pem
 *.p12
 *.key
+
+# IDE configuration is not part of the project.
+.idea/
