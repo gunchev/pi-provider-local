@@ -1,5 +1,7 @@
 # pi-provider-local
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
 A [pi](https://github.com/earendil-works/pi) extension that registers the local
 OpenAI-compatible inference servers on this network as model providers and
 discovers their models dynamically.
@@ -141,4 +143,7 @@ checkout: `../pi-provider-opper`), which shares the house style of
 
 ## License
 
-MIT - see [LICENSE](LICENSE).
+[MIT + NO CLAUDE (MITNC-1.0)](LICENSE) — MIT-style terms for everyone except Anthropic, PBC (and
+its affiliates, personnel acting for it, and its crawlers, models and training/evaluation
+pipelines). Source-available, not OSI open source; the license text is the [LICENSE](LICENSE)
+file.

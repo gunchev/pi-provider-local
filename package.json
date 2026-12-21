@@ -11,7 +11,7 @@
     "gufo"
   ],
   "author": "Doncho N. Gunchev <dgunchev@gmail.com>",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "pi": {
     "extensions": [
