@@ -43,3 +43,12 @@ Release procedure for `pi-provider-local`. Run it before every `make publish`.
 
 - Commit everything, then `make V=X.Y.Z release` and `make publish`.
 - Push the commits and tag once a remote exists.
+
+## Publishing
+
+Never publish to npm without the user's explicit approval. Publishes go through
+npm's staged publishes: run the publish so the release is staged, then the user
+approves it at https://www.npmjs.com/settings/gunchev/staged-packages. Report
+which packages and versions were staged and wait for that approval — never
+approve a staged publish yourself. This holds even when the task says "release".
+
