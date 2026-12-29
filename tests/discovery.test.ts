@@ -82,11 +82,14 @@ test("router selection keeps loaded, sleeping and autoloadable models", async (t
   );
   assert.equal(withAutoload.mock.requests[0].authorization, "Bearer llama.cpp");
 
-  const withoutAutoload = await discover(t, { catalog, plainProps: { models_autoload: false } });
-  assert.deepEqual(
-    withoutAutoload.result.models.map((model) => model.id),
-    ["loaded-a", "sleeping-b", "decision-text-g"],
-  );
+  // An answer without the field means no, too.
+  for (const plainProps of [{ models_autoload: false }, {}]) {
+    const withoutAutoload = await discover(t, { catalog, plainProps });
+    assert.deepEqual(
+      withoutAutoload.result.models.map((model) => model.id),
+      ["loaded-a", "sleeping-b", "decision-text-g"],
+    );
+  }
 });
 
 test("only loaded presets without a reasoning rule are asked for a chat template", async (t) => {
@@ -187,6 +190,45 @@ test("a single-model /props deadline degrades to the default context", async (t)
   assert.equal(result.models[0].contextWindow, 128000);
   assert.equal(result.models[0].maxTokens, 32768);
   assert.equal(result.models[0].reasoning, false);
+});
+
+test("a failed autoload probe fails the server instead of dropping its unloaded models", async (t) => {
+  const answers: [string, MockReply, RegExp][] = [
+    ["an HTTP error", { status: 500 }, /HTTP 500/u],
+    ["a deadline miss", { delayMs: 300, json: { models_autoload: true } }, /timed out after 80 ms/u],
+    ["a truncated body", { text: '{"models_autoload": tr' }, /JSON/u],
+    ["no object", { json: [] }, /not an object/u],
+    ["no boolean", { json: { models_autoload: "true" } }, /"models_autoload" is not a boolean/u],
+    ["null", { json: { models_autoload: null } }, /"models_autoload" is not a boolean/u],
+  ];
+  const catalogs = {
+    "nothing loaded": [llamaEntry("a", { status: "unloaded" })],
+    "one model loaded": [llamaEntry("a", { status: "unloaded" }), llamaEntry("b", { status: "loaded" })],
+  };
+  for (const [name, reply, reason] of answers) {
+    for (const [state, catalog] of Object.entries(catalogs)) {
+      await assert.rejects(
+        discover(t, (request) => {
+          if (request.path === "/v1/models") return { json: { data: catalog } };
+          return request.query.has("model") ? { status: 400 } : reply;
+        }, { server: { discovery: { path: "models", propsPath: "/props", timeoutMs: 80 } } }),
+        (error: Error) => /whether the router autoloads/u.test(error.message) && reason.test(error.message),
+        `${name}, ${state}`,
+      );
+    }
+  }
+});
+
+test("the autoload probe is skipped when no model depends on it", async (t) => {
+  const { result, mock } = await discover(t, {
+    catalog: [
+      llamaEntry("a", { status: "loaded" }),
+      llamaEntry("failed", { status: "unloaded", failed: true }),
+      llamaEntry("decision", { status: "unloaded", outputs: ["decisions"] }),
+    ],
+  });
+  assert.deepEqual(result.models.map((model) => model.id), ["a"]);
+  assert.equal(mock.requests.some((request) => request.path === "/props" && !request.query.has("model")), false);
 });
 
 test("a caller abort during the autoload probe still stops the refresh", async (t) => {

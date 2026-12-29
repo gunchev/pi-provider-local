@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here.
 
+## Unreleased
+
+- Models no longer disappear when a llama.cpp router lists them but does not say whether it loads them on demand
+  (`/props` fails, times out or gives a `models_autoload` that is neither true nor false). The refresh of that server
+  now fails: pi keeps the last list and `/local` shows the error. A model that the router has added since appears once
+  `/props` answers again.
+
 ## 0.1.5 - 2026-12-29
 
 - Ornith takes the cheapest live price of Qwen3.6 35B A3B: 0.05 input, 0.70 output, 0.025 cached input. The offer

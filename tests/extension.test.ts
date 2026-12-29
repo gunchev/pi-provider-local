@@ -12,7 +12,7 @@ import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import extension from "../src/extension.ts";
 import type { LocalProviderOptions } from "../src/extension.ts";
 import { readStatus, writeStatus } from "../src/state.ts";
-import type { MockHandler } from "./support.ts";
+import type { MockHandler, MockReply } from "./support.ts";
 import {
   captureStderr,
   chatModel,
@@ -461,6 +461,29 @@ test("a failed network refresh throws and keeps the last list", async (t) => {
   const status = await readStatus(join(directory, "state"), PROVIDER);
   assert.equal(status?.ok, false);
   assert.match(status?.error ?? "", /HTTP 503|fetch failed|ECONNREFUSED/u);
+});
+
+test("a failed autoload probe keeps the unloaded models, and /local shows the error", async (t) => {
+  let props: MockReply = { json: { models_autoload: true } };
+  const { pi, directory } = await launch(t, {
+    handler: (request) => request.path === "/props"
+      ? props
+      : { json: { data: [llamaEntry("model-a", { status: "unloaded" })] } },
+    config: (baseUrl) => routerConfig(baseUrl),
+  });
+  const store = new InMemoryModelsStore();
+  const runtime = await makeRuntime(directory, { store });
+  runtime.registerProvider(pi.providers[0].id, pi.providers[0].config);
+  await settleRegistration(runtime);
+  assert.match(await runLocal(pi, runtime), /reachable\n {4}model-a/u);
+
+  props = { status: 500 };
+  const report = await runLocal(pi, runtime);
+  assert.match(report, /unreachable: cannot tell whether the router autoloads its models: HTTP 500/u);
+  assert.match(report, /model-a/u);
+  const stored = await store.read(PROVIDER);
+  assert.deepEqual(stored?.models.map((model) => model.id), ["model-a"]);
+  assert.equal((await readStatus(join(directory, "state"), PROVIDER))?.ok, false);
 });
 
 test("the store round-trip serves a later offline run", async (t) => {

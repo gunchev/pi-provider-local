@@ -140,7 +140,11 @@ and a stale entry fails only at request time.
   `refreshModels`.
 - **R7.** For llama.cpp, selection mirrors the built-in: register a model when
   it is loaded or sleeping, or when the router autoloads
-  (`/props.models_autoload`) and the model is unloaded but not failed. Never
+  (`/props.models_autoload`) and the model is unloaded but not failed. When
+  that question decides about a model and `/props` fails, misses the deadline
+  or is no JSON object, or `models_autoload` is there but no boolean, the
+  server's refresh fails (R14): taking it for "no" would drop every unloaded model and save the shorter list as a success. An
+  answer without `models_autoload` means no. Never
   register a decision-only model as chat: skip it explicitly (legacy config
   can carry `classifiers`, but this extension ships no classifier
   implementation). A model with both `decisions` and `text` output is kept as

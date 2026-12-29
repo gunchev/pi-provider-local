@@ -1,5 +1,13 @@
 import type { ModelCost, OpenAICompletionsCompat, ThinkingLevelMap } from "@earendil-works/pi-ai";
-import { abortKind, clampMaxTokens, completeModel, fetchJson, isTimeoutAbort, withDeadline } from "pi-provider-kit";
+import {
+  abortKind,
+  clampMaxTokens,
+  completeModel,
+  describeError,
+  fetchJson,
+  isTimeoutAbort,
+  withDeadline,
+} from "pi-provider-kit";
 
 import {
   HALOGEN_COMPAT,
@@ -71,8 +79,9 @@ interface CatalogEntry {
  * halogen adapter reads no template (PRD R7a).
  *
  * One deadline covers `/models` and every `/props` call for this server (PRD
- * R6). A deadline miss on `/models` fails the server; a miss on `/props`
- * degrades that model (PRD R9). A caller abort always stops the refresh.
+ * R6). A deadline miss on `/models` or on the autoload probe fails the server;
+ * a miss on a template degrades that model (PRD R7, R9). A caller abort always
+ * stops the refresh.
  */
 export async function discoverServer(server: ServerConfig, options: DiscoverOptions): Promise<DiscoveryResult> {
   const fetchImpl: FetchLike = options.fetchImpl ?? fetch;
@@ -106,16 +115,33 @@ export async function discoverServer(server: ServerConfig, options: DiscoverOpti
       const props = await requestJson(url, "server properties");
       return isRecord(props) ? props : undefined;
     } catch (error) {
-      // A missed template or autoload probe degrades the model to no thinking
-      // support; any abort of the caller signal - whatever its reason - must still
-      // stop the refresh (PRD R9).
+      // A missed template degrades the model to no thinking support; any abort
+      // of the caller signal - whatever its reason - must still stop the refresh
+      // (PRD R9).
       if (abortKind(options.signal) !== "none") throw error;
       return undefined;
     }
   };
+  // Without a usable answer the unloaded models would silently leave the list, so the
+  // refresh fails and pi keeps the last one. An answer without the field means no (PRD R7, R14).
+  const probeAutoload = async (): Promise<boolean> => {
+    try {
+      const props = await requestJson(propsUrl, "server properties");
+      if (!isRecord(props)) throw new Error(`${propsUrl} is not an object`);
+      const autoload = props.models_autoload;
+      if (autoload === undefined) return false;
+      if (typeof autoload !== "boolean") throw new Error(`"models_autoload" is not a boolean in ${propsUrl}`);
+      return autoload;
+    } catch (error) {
+      if (abortKind(options.signal) !== "none") throw error;
+      throw new Error(`cannot tell whether the router autoloads its models: ${describeError(error)}`, {
+        cause: error,
+      });
+    }
+  };
 
   if (server.engine === "llamacpp") {
-    return discoverLlamaCpp(server, entries, rules, options.baseUrl, unpriced, propsUrl, loadProps);
+    return discoverLlamaCpp(server, entries, rules, options.baseUrl, unpriced, propsUrl, loadProps, probeAutoload);
   }
   if (server.engine === "halogen") {
     return buildHalogen(server, entries, rules, options.baseUrl, unpriced);
@@ -131,6 +157,7 @@ async function discoverLlamaCpp(
   unpricedPolicy: UnpricedPolicy,
   propsUrl: string,
   loadProps: (url: string) => Promise<Record<string, unknown> | undefined>,
+  probeAutoload: () => Promise<boolean>,
 ): Promise<DiscoveryResult> {
   const statusless = entries.filter((entry) => entry.status === undefined).length;
   if (statusless > 0) {
@@ -158,9 +185,8 @@ async function discoverLlamaCpp(
   }
 
   // Router mode: an unloaded preset is selectable only when the router autoloads it.
-  const autoload = entries.some((entry) => entry.status?.value === "unloaded")
-    ? (await loadProps(propsUrl))?.models_autoload === true
-    : false;
+  const autoload = entries.some((entry) => !isDecisionOnly(entry) && !isSelectable(entry.status, false) &&
+    isSelectable(entry.status, true)) && await probeAutoload();
   const selected = entries.filter((entry) => isSelectable(entry.status, autoload));
   const chat = selected.filter((entry) => !isDecisionOnly(entry));
 
