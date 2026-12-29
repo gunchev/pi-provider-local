@@ -412,7 +412,7 @@ test("a down server costs one deadline at most", async (t) => {
   assert.ok(Date.now() - started < 1000);
 });
 
-test("field parity: the llamacpp-n5 fleet keeps today's values", async (t) => {
+test("field parity: the llamacpp-n5 fleet gets the shipped values", async (t) => {
   const catalog = [
     llamaEntry("Cloudflare_clef-flash-Q8_0", {
       status: "unloaded",
@@ -449,15 +449,27 @@ test("field parity: the llamacpp-n5 fleet keeps today's values", async (t) => {
 
   // name, input, [input, output, cacheRead, cacheWrite] per MTok, contextWindow.
   const expected: [id: string, name: string, input: ("text" | "image")[], cost: number[], ctx: number][] = [
-    ["Qwen3.8_27B-GSQ_RCO-IQ3_S-MTP-256K", "Qwen 3.8 27B GSQ-RCO IQ3_S", ["text", "image"], [2, 10, 0.2, 2.5], 262144],
-    ["Muse_Glimmer_30B-Q4_K_M-128K", "Muse Glimmer 30B Q4_K_M", ["text"], [2, 10, 0.2, 2.5], 131072],
-    ["Spark_X2.5_4B-Q4_K_M-1M", "Spark X2.5 4B Q4_K_M 1M", ["text"], [1, 5, 0.1, 1.25], 1048576],
-    ["Spark_X2.5_4B-Q8_0-256K_1", "Spark X2.5 4B Q8_0 slot 1", ["text"], [1, 5, 0.1, 1.25], 262144],
-    ["Spark_X2.5_4B-Q8_0-256K_2", "Spark X2.5 4B Q8_0 slot 2", ["text"], [1, 5, 0.1, 1.25], 262144],
-    ["Ornith_1.5_35B-A3B-APEX-Q5_K-256K", "Ornith 1.5 35B-A3B APEX Q5_K", ["text"], [1, 5, 0.1, 1.25], 262144],
-    ["Inkling_2_Mini-UD-Q4_K_XL-256K", "Inkling 2 Mini UD-Q4_K_XL", ["text"], [5, 25, 0.5, 6.25], 262144],
-    ["MiniCPM5_15B-A2.5B-Q4_K_M-256K", "MiniCPM5 15B A2.5B Q4_K_M 256K", ["text"], [1, 5, 0.1, 1.25], 262144],
-    ["Qwen4_35B-A3B-UD-Q4_K_XL-256K", "Qwen4 35B A3B UD-Q4_K_XL 256K", ["text", "image"], [1, 5, 0.1, 1.25], 262144],
+    [
+      "Qwen3.8_27B-GSQ_RCO-IQ3_S-MTP-256K", "Qwen 3.8 27B GSQ-RCO IQ3_S",
+      ["text", "image"], [0.09, 0.44, 0.0171, 0.09], 262144,
+    ],
+    ["Muse_Glimmer_30B-Q4_K_M-128K", "Muse Glimmer 30B Q4_K_M", ["text"], [0.3, 1.2, 0.04, 0.3], 131072],
+    ["Spark_X2.5_4B-Q4_K_M-1M", "Spark X2.5 4B Q4_K_M 1M", ["text"], [0.032, 0.117, 0.00864, 0.032], 1048576],
+    ["Spark_X2.5_4B-Q8_0-256K_1", "Spark X2.5 4B Q8_0 slot 1", ["text"], [0.032, 0.117, 0.00864, 0.032], 262144],
+    ["Spark_X2.5_4B-Q8_0-256K_2", "Spark X2.5 4B Q8_0 slot 2", ["text"], [0.032, 0.117, 0.00864, 0.032], 262144],
+    ["Ornith_1.5_35B-A3B-APEX-Q5_K-256K", "Ornith 1.5 35B-A3B APEX Q5_K", ["text"], [0.1, 0.88, 0.015, 0.1], 262144],
+    [
+      "Inkling_2_Mini-UD-Q4_K_XL-256K", "Inkling 2 Mini UD-Q4_K_XL",
+      ["text"], [0.02475, 0.099, 0.01176, 0.02475], 262144,
+    ],
+    [
+      "MiniCPM5_15B-A2.5B-Q4_K_M-256K", "MiniCPM5 15B A2.5B Q4_K_M 256K",
+      ["text"], [0.032, 0.117, 0.00864, 0.032], 262144,
+    ],
+    [
+      "Qwen4_35B-A3B-UD-Q4_K_XL-256K", "Qwen4 35B A3B UD-Q4_K_XL 256K",
+      ["text", "image"], [0.024, 0.144, 0.0012, 0.024], 262144,
+    ],
   ];
   for (const [id, name, input, cost, contextWindow] of expected) {
     const model = byId(result.models, id);
@@ -505,26 +517,26 @@ test("field parity: the llamacpp-n5 fleet keeps today's values", async (t) => {
   assert.equal(byId(result.models, "Muse_Glimmer_30B-Q4_K_M-128K").thinkingLevelMap, undefined);
 });
 
-test("field parity: the halogen profiles keep today's values", async (t) => {
+test("field parity: the halogen profiles get the shipped values", async (t) => {
   const profiles = [
     {
       id: "halogen-qwen3.8-flash-next",
       name: "Qwen 3.8 Flash Next",
-      cost: [5, 25, 0.5, 6.25],
+      cost: [0.113, 0.382, 0.0141, 0.113],
       maxTokens: 65536,
       map: { max: "max" },
     },
     {
       id: "halogen-qwen3.8-27b",
       name: "Qwen 3.8 27B",
-      cost: [2, 10, 0.2, 2.5],
+      cost: [0.09, 0.44, 0.0171, 0.09],
       maxTokens: 65536,
       map: undefined,
     },
     {
       id: "halogen-qwen4-35b-a3b",
       name: "Qwen4 35B A3B",
-      cost: [1, 5, 0.1, 1.25],
+      cost: [0.024, 0.144, 0.0012, 0.024],
       maxTokens: 65536,
       map: { minimal: null, medium: null, xhigh: "xhigh", max: null },
     },

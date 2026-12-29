@@ -64,10 +64,33 @@ export const TEMPLATE_THINKING_MAP: ThinkingLevelMap = {
 
 export const ZERO_COST: ModelCost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 
-/** Rates copied verbatim from models.json; local models are priced at the hosted tier they match. */
-const OPUS_COST: CostOverride = { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 };
-const SONNET_COST: CostOverride = { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 };
-const HAIKU_COST: CostOverride = { input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25 };
+/**
+ * Prices of the cheapest cloud offers in USD per MTok, looked up 2026-12-29 by the rule in PRD R20. Each constant names
+ * its offer; opper's are in https://api.opper.ai/v3/compat/models (its /v1/models is a short selection).
+ */
+const price = (input: number, output: number, cacheRead: number): CostOverride =>
+  ({ input, output, cacheRead, cacheWrite: input });
+
+/** opper, deepinfra/Qwen/Qwen3.8-Flash: the hosted version of the open-weight Qwen3.8-Flash-Next. */
+const QWEN38_FLASH_COST = price(0.113, 0.382, 0.0141);
+/** opper, multiverse:eu/qwen3.8-27b. */
+const QWEN38_27B_COST = price(0.09, 0.44, 0.0171);
+/** OpenRouter, qwen/qwen4-35b-a3b from Darkbloom. */
+const QWEN4_35B_COST = price(0.024, 0.144, 0.0012);
+/** opper, deepinfra/meta-models/Muse-Glimmer-30B. */
+const MUSE_GLIMMER_COST = price(0.3, 1.2, 0.04);
+/** OpenRouter, thinkingmachines/inkling-2-mini from Darkbloom. */
+const INKLING_2_MINI_COST = price(0.02475, 0.099, 0.01176);
+/**
+ * No offer of its own: Qwen3.6 35B A3B, which has the same architecture and size. Last known price of opper,
+ * flexai:global/Qwen3.6-35B-A3B-FP8, withdrawn on the day of the lookup.
+ */
+const ORNITH_COST = price(0.1, 0.88, 0.015);
+/**
+ * Small models without an offer of their own: Gemma 4 26B A4B, the smallest listed model with a cheap one. OpenRouter,
+ * google/gemma-4-26b-a4b-it:tee from Cohere.
+ */
+const SMALL_MODEL_COST = price(0.032, 0.117, 0.00864);
 
 /** Qwen3.8's chat template takes off/low/medium/xhigh and hides the duplicates (PRD R20). */
 const QWEN38_THINKING: ThinkingLevelMap = {
@@ -103,7 +126,7 @@ const CHAT_TEMPLATE_THINKING: OpenAICompletionsCompat = {
 
 /**
  * The llamacpp-n5 fleet rules, migrated from `models.json` (PRD R20). One rule
- * per id carries the picker name and today's tier/limits; the two globs after
+ * per id carries the picker name, the price and the limits; the two globs after
  * them add the thinking blocks, so a future Qwen3.8/Qwen4 preset inherits them.
  */
 const LLAMACPP_N5_OVERRIDES: readonly OverrideRule[] = [
@@ -112,7 +135,7 @@ const LLAMACPP_N5_OVERRIDES: readonly OverrideRule[] = [
     fields: {
       name: "Qwen 3.8 27B GSQ-RCO IQ3_S",
       input: ["text", "image"],
-      cost: SONNET_COST,
+      cost: QWEN38_27B_COST,
       contextWindow: 262144,
       maxTokens: 32768,
       reasoning: true,
@@ -123,7 +146,7 @@ const LLAMACPP_N5_OVERRIDES: readonly OverrideRule[] = [
     fields: {
       name: "Muse Glimmer 30B Q4_K_M",
       input: ["text"],
-      cost: SONNET_COST,
+      cost: MUSE_GLIMMER_COST,
       contextWindow: 131072,
       maxTokens: 32768,
       reasoning: true,
@@ -134,7 +157,7 @@ const LLAMACPP_N5_OVERRIDES: readonly OverrideRule[] = [
     fields: {
       name: "Spark X2.5 4B Q4_K_M 1M",
       input: ["text"],
-      cost: HAIKU_COST,
+      cost: SMALL_MODEL_COST,
       contextWindow: 1048576,
       maxTokens: 32768,
       reasoning: true,
@@ -145,7 +168,7 @@ const LLAMACPP_N5_OVERRIDES: readonly OverrideRule[] = [
     fields: {
       name: "Spark X2.5 4B Q8_0 slot 1",
       input: ["text"],
-      cost: HAIKU_COST,
+      cost: SMALL_MODEL_COST,
       contextWindow: 262144,
       maxTokens: 32768,
       reasoning: true,
@@ -156,7 +179,7 @@ const LLAMACPP_N5_OVERRIDES: readonly OverrideRule[] = [
     fields: {
       name: "Spark X2.5 4B Q8_0 slot 2",
       input: ["text"],
-      cost: HAIKU_COST,
+      cost: SMALL_MODEL_COST,
       contextWindow: 262144,
       maxTokens: 32768,
       reasoning: true,
@@ -167,7 +190,7 @@ const LLAMACPP_N5_OVERRIDES: readonly OverrideRule[] = [
     fields: {
       name: "Ornith 1.5 35B-A3B APEX Q5_K",
       input: ["text"],
-      cost: HAIKU_COST,
+      cost: ORNITH_COST,
       contextWindow: 262144,
       maxTokens: 32768,
       reasoning: true,
@@ -178,7 +201,7 @@ const LLAMACPP_N5_OVERRIDES: readonly OverrideRule[] = [
     fields: {
       name: "Inkling 2 Mini UD-Q4_K_XL",
       input: ["text"],
-      cost: OPUS_COST,
+      cost: INKLING_2_MINI_COST,
       contextWindow: 262144,
       maxTokens: 32768,
       reasoning: true,
@@ -189,7 +212,7 @@ const LLAMACPP_N5_OVERRIDES: readonly OverrideRule[] = [
     fields: {
       name: "MiniCPM5 15B A2.5B Q4_K_M 256K",
       input: ["text"],
-      cost: HAIKU_COST,
+      cost: SMALL_MODEL_COST,
       contextWindow: 262144,
       maxTokens: 32768,
       reasoning: true,
@@ -204,7 +227,7 @@ const LLAMACPP_N5_OVERRIDES: readonly OverrideRule[] = [
     fields: {
       name: "Qwen4 35B A3B UD-Q4_K_XL 256K",
       input: ["text", "image"],
-      cost: HAIKU_COST,
+      cost: QWEN4_35B_COST,
       contextWindow: 262144,
       maxTokens: 32768,
       reasoning: true,
@@ -219,7 +242,7 @@ const LLAMACPP_N5_OVERRIDES: readonly OverrideRule[] = [
 
 /**
  * halogen-flash-server serves one profile per instance; every profile is priced
- * and shaped separately because the three tiers differ (PRD R20).
+ * and shaped separately because the three models differ (PRD R20).
  */
 const HALOGEN_OVERRIDES: readonly OverrideRule[] = [
   {
@@ -227,7 +250,7 @@ const HALOGEN_OVERRIDES: readonly OverrideRule[] = [
     fields: {
       name: "Qwen 3.8 Flash Next",
       input: ["text", "image"],
-      cost: OPUS_COST,
+      cost: QWEN38_FLASH_COST,
       contextWindow: 262144,
       maxTokens: 65536,
       reasoning: true,
@@ -240,7 +263,7 @@ const HALOGEN_OVERRIDES: readonly OverrideRule[] = [
     fields: {
       name: "Qwen 3.8 27B",
       input: ["text", "image"],
-      cost: SONNET_COST,
+      cost: QWEN38_27B_COST,
       contextWindow: 262144,
       maxTokens: 65536,
       reasoning: true,
@@ -252,7 +275,7 @@ const HALOGEN_OVERRIDES: readonly OverrideRule[] = [
     fields: {
       name: "Qwen4 35B A3B",
       input: ["text", "image"],
-      cost: HAIKU_COST,
+      cost: QWEN4_35B_COST,
       contextWindow: 262144,
       maxTokens: 65536,
       reasoning: true,

@@ -305,12 +305,22 @@ and a stale entry fails only at request time.
   `modelOverrides` from `models.json` apply to chat models only.
 - **R20.** Ship, copied from `models.json` at migration and verified by the
   R23 parity test: the full `llamacpp-n5` fleet rule set (per-id `name`,
-  `input`, `cost`, `contextWindow`, `maxTokens`, `reasoning`, and MiniCPM5's
+  `input`, `contextWindow`, `maxTokens`, `reasoning`, and MiniCPM5's
   `compat.thinkingFormat`/`chatTemplateKwargs`), the Qwen3.8/Qwen4 thinking
   blocks, and per-profile halogen id rules carrying today's `name`, `input`,
-  `cost`, `contextWindow`, `maxTokens`, `reasoning`, `thinkingLevelMap` and
-  `compat.thinkingFormat` (three profiles with different cost tiers - one
-  glob would misprice two of them).
+  `contextWindow`, `maxTokens`, `reasoning`, `thinkingLevelMap` and
+  `compat.thinkingFormat`. Each per-id rule also ships a `cost`, which is
+  not copied: it is the price of the cheapest cloud offer of the same model,
+  so that pi's cost figures show what the work would have cost there.
+  Cheapest is measured on an agent's token mix, 7 new and 190 cached input
+  tokens per output token, over the price lists of opper, OpenCode Zen,
+  Hugging Face and OpenRouter. Free, batch, flex and data-sharing offers and
+  temporary discounts do not count. Writing to the cache costs the input
+  price, because none of the chosen offers lists a price for it. Where nobody
+  offers the model, it takes the price of another one: Qwen3.6 35B A3B for
+  Ornith (same architecture and size), Gemma 4 26B A4B for the small models
+  Spark X2.5 and MiniCPM5. The three halogen profiles have different prices,
+  so one glob would misprice two of them.
 - **R21.** `models.json` `modelOverrides` win over the extension, applied last
   by pi. `models.json` `models` entries for a provider the extension owns are
   discarded - document that. Keep the `models` entries until the extension is
@@ -367,9 +377,9 @@ and a stale entry fails only at request time.
   costs at most the 3000 ms deadline (all servers in parallel).
 - The factory prime is bounded: all servers in parallel, ≤ 3 s total, and that
   path (not only the cache-only refresh) is measured.
-- `/local` and a unit test of the model objects show today's cost, context and
-  maxTokens values for every configured model, except where R8 deliberately
-  corrects the context window.
+- `/local` and a unit test of the model objects show the shipped cost (R20) and
+  today's context and maxTokens values for every configured model, except where
+  R8 deliberately corrects the context window.
 - The Qwen3.8/Qwen4 thinking levels are identical to today's, per model.
 - `/local` shows the resolved URL on this host, and a non-matching hostname
   falls back to `baseUrl`.

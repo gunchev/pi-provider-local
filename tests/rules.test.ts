@@ -57,7 +57,7 @@ test("config rules win per field and the shipped table still fills the rest", ()
   assert.equal(fields.contextWindow, 4096);
   // ... and every other field still comes from the shipped table.
   assert.equal(fields.name, "Qwen4 35B A3B UD-Q4_K_XL 256K");
-  assert.deepEqual(fields.cost, { input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25 });
+  assert.deepEqual(fields.cost, { input: 0.024, output: 0.144, cacheRead: 0.0012, cacheWrite: 0.024 });
   assert.equal(fields.reasoning, true);
   assert.deepEqual(fields.thinkingLevelMap, {
     off: "off",
@@ -89,7 +89,7 @@ test("a user cost rule corrects one rate and keeps the shipped rates", () => {
     overrides: [{ match: "Qwen4_*", fields: { cost: { input: 3 } } }],
   });
   const fields = resolveOverride(rulesFor(server), "Qwen4_35B-A3B-UD-Q4_K_XL-256K");
-  assert.deepEqual(fields.cost, { input: 3, output: 5, cacheRead: 0.1, cacheWrite: 1.25 });
+  assert.deepEqual(fields.cost, { input: 3, output: 0.144, cacheRead: 0.0012, cacheWrite: 0.024 });
 });
 
 test("cost tiers replace wholesale but a later rule cannot zero the earlier rates", () => {
@@ -197,7 +197,7 @@ test("the shipped tables cover the migrated fleets", () => {
     halogen.map((rule) => rule.match),
     ["halogen-qwen3.8-flash-next", "halogen-qwen3.8-27b", "halogen-qwen4-35b-a3b"],
   );
-  // Every fleet entry is priced; the three halogen profiles sit on different tiers.
+  // Every fleet entry is priced; the three halogen profiles have different prices.
   for (const rule of [...llamacpp.slice(0, 9), ...halogen]) {
     assert.ok(rule.fields.cost, `${rule.match} must be priced`);
   }
