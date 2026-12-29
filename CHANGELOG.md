@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented here.
 
-## Unreleased
+## 0.2.0 - 2026-12-29
 
 - **Changed:** a mistake in a server's config entry now switches that server off until it is fixed. Before, a shipped
   server went back to its default settings, so `{ "id": "halogen-flash-server", "enabled": false, "note": "x" }`

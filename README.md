@@ -118,10 +118,10 @@ rule that sets only `cost.input` keeps the shipped output and cache rates
 `modelOverrides` in `models.json` still win: pi applies them last. `models`
 entries for a provider this extension owns (`llamacpp-n5`,
 `halogen-flash-server`) are discarded, because the extension replaces the
-provider's model list; for a server that is off here they apply again. Keep the `models` entries as a fallback until the
-extension is enabled by default; then delete them, and migrate the two
-providers to overrides-only stanzas in the same change. Migration is manual,
-never done by the extension at runtime.
+provider's model list; for a server that is off here they apply again. Keep the
+`models` entries as a fallback until the extension is enabled by default; then
+delete them, and migrate the two providers to overrides-only stanzas in the same
+change. Migration is manual, never done by the extension at runtime.
 
 Tested on pi <!-- tested-pi -->1.12.0<!-- /tested-pi --> (Node 22.19+).
 
