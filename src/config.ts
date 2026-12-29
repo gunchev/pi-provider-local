@@ -83,7 +83,7 @@ export function stateDirectory(agentDir = getAgentDir()): string {
   return join(agentDir, "pi-provider-local-state");
 }
 
-/** A fresh copy of the shipped defaults, used when no config file exists or it is invalid. */
+/** A fresh copy of the shipped defaults: what applies without a config file, and all off with an unusable one. */
 export function defaultConfig(): ProviderConfigFile {
   return { servers: DEFAULT_SERVERS.map((server) => structuredClone(server)), unpriced: "warn" };
 }
@@ -92,27 +92,34 @@ export interface LoadResult {
   config: ProviderConfigFile;
   /** Validation or read errors, already prefixed with the config path. */
   errors: string[];
+  /**
+   * Ids of the servers that are off because of a mistake in the file (PRD R2).
+   * A shipped one is in `config.servers` with `enabled: false`, a custom one is not there.
+   */
+  brokenServers: string[];
 }
 
 /**
  * Reads and validates the config file. A missing file yields the shipped
- * defaults; a JSON-level error yields the shipped defaults and reports it; a
- * single invalid server entry falls back to that server's shipped default (or
- * is dropped when custom) while the other entries still apply (PRD R2).
+ * defaults; a file that exists but cannot be read or used switches every
+ * shipped server off (PRD R2).
  */
 export async function loadConfig(path = configFilePath()): Promise<LoadResult> {
   let text: string;
   try {
     text = await readFile(path, "utf8");
   } catch (error) {
-    if (errorCode(error) === "ENOENT") return { config: defaultConfig(), errors: [] };
-    return { config: defaultConfig(), errors: [`${path}: ${describeError(error)}`] };
+    if (errorCode(error) === "ENOENT") return { config: defaultConfig(), errors: [], brokenServers: [] };
+    return unusableFile(`${path}: ${describeError(error)}`);
   }
-  try {
-    return parseConfigLenient(text, path);
-  } catch (error) {
-    return { config: defaultConfig(), errors: describeError(error).split("\n") };
-  }
+  return parseConfigLenient(text, path);
+}
+
+/** Nobody can tell which servers such a file disables or moves, so none of the shipped ones is used. */
+function unusableFile(error: string): LoadResult {
+  const config = defaultConfig();
+  for (const server of config.servers) server.enabled = false;
+  return { config, errors: [error], brokenServers: config.servers.map((server) => server.id) };
 }
 
 /** Strict form of {@link parseConfigLenient}, for tests and callers that must fail fast. */
@@ -123,20 +130,20 @@ export function parseConfig(text: string, path = "<config>"): ProviderConfigFile
 }
 
 /**
- * Parses the config text and reports every problem without throwing.
+ * Parses the config text and reports its mistakes without throwing.
  *
- * Only a JSON-level error is fatal. A server entry that fails validation is not
- * merged: a shipped id keeps its default, a custom id disappears, and the rest
- * of the file (including `enabled: false` and every other server) still applies.
+ * A mistake in a server's entry switches that server off, and the rest of the
+ * file still applies. Its shipped default is no substitute: the entry may have
+ * been there to disable the server or to give it another address (PRD R2).
  */
 export function parseConfigLenient(text: string, path = "<config>"): LoadResult {
   let value: unknown;
   try {
     value = parseJsonc(text);
   } catch (error) {
-    throw new Error(`${path}: invalid JSON: ${describeError(error)}`);
+    return unusableFile(`${path}: invalid JSON: ${describeError(error)}`);
   }
-  if (!isRecord(value)) throw new Error(`${path}: expected a JSON object`);
+  if (!isRecord(value)) return unusableFile(`${path}: expected a JSON object`);
   const issues: string[] = [];
   const where = (detail: string) => `${path}: ${detail}`;
 
@@ -150,9 +157,11 @@ export function parseConfigLenient(text: string, path = "<config>"): LoadResult 
     else issues.push(where(`"unpriced" must be "warn" or "exclude"`));
   }
 
-  const entries = value.servers ?? [];
+  const broken = new Set<string>();
+  const entries = value.servers === undefined ? [] : value.servers;
   if (!Array.isArray(entries)) {
     issues.push(where(`"servers" must be an array`));
+    for (const shipped of DEFAULT_SERVERS) broken.add(shipped.id);
   }
 
   // The shipped servers always exist; config entries merge over them by id (PRD R2).
@@ -168,17 +177,26 @@ export function parseConfigLenient(text: string, path = "<config>"): LoadResult 
       }
       if (provided.has(entry.id)) {
         issues.push(where(`duplicate server id "${entry.id}"`));
+        if (!RESERVED_PROVIDER_IDS.includes(entry.id)) broken.add(entry.id);
         return;
       }
       provided.add(entry.id);
       const entryIssues: string[] = [];
       const server = parseServerEntry(entry, index, entryIssues, where, merged.get(entry.id));
       if (server && entryIssues.length === 0) merged.set(server.id, server);
+      // A reserved id yields no server: that provider is not ours to switch off.
+      else if (server) broken.add(server.id);
       issues.push(...entryIssues);
     });
   }
 
-  return { config: { servers: [...merged.values()], unpriced }, errors: issues };
+  for (const id of broken) {
+    const shipped = DEFAULT_SERVERS.find((server) => server.id === id);
+    if (shipped) merged.set(id, { ...structuredClone(shipped), enabled: false });
+    else merged.delete(id);
+  }
+
+  return { config: { servers: [...merged.values()], unpriced }, errors: issues, brokenServers: [...broken] };
 }
 
 /**

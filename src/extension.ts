@@ -12,7 +12,7 @@ import { describeError } from "pi-provider-kit";
 import { configFilePath, isLiteralApiKey, loadConfig, resolveServerUrl, stateDirectory } from "./config.ts";
 import { discoverServer } from "./discovery.ts";
 import type { ReportModel, ReportServer } from "./report.ts";
-import { formatLocalReport } from "./report.ts";
+import { formatConfigMistakes, formatLocalReport } from "./report.ts";
 import { createProviderState, runRefresh } from "./refresh.ts";
 import type { ProviderState } from "./refresh.ts";
 import { rulesFor, resolveOverride, unmatchedUserRules } from "./rules.ts";
@@ -79,7 +79,8 @@ export default async function localProviderExtension(
 
   try {
     const loaded = await loadConfig(dependencies.configPath);
-    for (const error of loaded.errors) dependencies.stderr(`${NAME}: ${error}`);
+    const configMistakes = loaded.errors.length > 0 ? formatConfigMistakes(loaded) : undefined;
+    if (configMistakes) dependencies.stderr(configMistakes);
     const file = loaded.config;
     const enabled = file.servers.filter((server) => server.enabled);
     const states = new Map<string, ProviderState>();
@@ -179,6 +180,8 @@ export default async function localProviderExtension(
       const servers: ReportServer[] = [];
       const unpriced: string[] = [];
       for (const server of display.servers) {
+        // Named with the mistake above the report; "disabled" is for what the user switched off.
+        if (current.brokenServers.includes(server.id)) continue;
         const models = ctx.modelRegistry.getModelsOfType("chat", server.id);
         const ids = models.map((model) => model.id);
         const rules = rulesFor(server);
@@ -208,11 +211,7 @@ export default async function localProviderExtension(
       }
       const report = formatLocalReport({ hostname: dependencies.hostname, offline, servers, unpriced });
       if (current.errors.length === 0) return report;
-      return [
-        `${NAME}: invalid config reported; shipped defaults apply where an entry was dropped:`,
-        ...current.errors,
-        report,
-      ].join("\n");
+      return `${formatConfigMistakes(current)}\n${report}`;
     };
 
     try {
@@ -227,11 +226,13 @@ export default async function localProviderExtension(
     }
 
     const onSessionStart = (_event: unknown, ctx: ExtensionContext): void => {
-      // pi already reports failed provider refreshes; the factory prime's failures and
-      // the unpriced warning are ours to report, once per process (PRD R16, R19).
+      // pi already reports failed provider refreshes; the config mistakes, the factory prime's
+      // failures and the unpriced warning are ours to report, once per process (PRD R16, R19).
       if (startupReported) return;
       startupReported = true;
       const notices: string[] = [];
+      // Without a UI this would only repeat what the factory wrote to stderr.
+      if (configMistakes && ctx.hasUI) notices.push(configMistakes);
       if (primeFailures.size > 0) {
         const failures = [...primeFailures].map(([id, error]) => `${id}: ${error}`);
         notices.push(`${NAME}: discovery failed for ${failures.join("; ")}`);

@@ -1,5 +1,6 @@
 import type { ModelCost } from "@earendil-works/pi-ai";
 
+import type { LoadResult } from "./config.ts";
 import type { DiscoveryStatus } from "./types.ts";
 
 export interface ReportModel {
@@ -30,6 +31,14 @@ export interface LocalReport {
   offline: boolean;
   servers: ReportServer[];
   unpriced: string[];
+}
+
+/** What is wrong in the config file and which servers that switches off (PRD R2, R16). */
+export function formatConfigMistakes({ errors, brokenServers }: LoadResult): string {
+  const lines = ["pi-provider-local: mistakes in the config file; fix them, then restart pi or run /reload:"];
+  lines.push(...errors.map((error) => `  ${oneLine(error)}`));
+  if (brokenServers.length > 0) lines.push(`  off because of a mistake: ${brokenServers.join(", ")}`);
+  return lines.join("\n");
 }
 
 export function formatLocalReport(report: LocalReport): string {

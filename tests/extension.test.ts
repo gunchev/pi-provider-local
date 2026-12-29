@@ -262,14 +262,11 @@ test("a pi-resolved apiKey form skips the factory fetch and still registers", as
   }
 });
 
-test("an invalid server entry is reported while the rest of the config still applies", async (t) => {
+/** Starts the extension offline on a config text and returns what it registered and reported. */
+async function startOffline(t: TestContext, text: string) {
   const directory = await tempDir(t);
-  const configPath = await writeConfigFile(directory, {
-    servers: [
-      { id: "llamacpp-n5", enabled: false },
-      { id: PROVIDER, engine: "gufo" },
-    ],
-  });
+  const configPath = join(directory, "pi-provider-local.json");
+  await writeFile(configPath, text, "utf8");
   const pi = fakePi();
   const stderr = captureStderr();
   await extension(pi.api, {
@@ -278,31 +275,32 @@ test("an invalid server entry is reported while the rest of the config still app
     env: { PI_OFFLINE: "1" },
     stderr: stderr.write,
   });
-  // The typo drops only its own entry: the user's `enabled: false` and the other
-  // shipped server survive, instead of one typo resetting the whole file.
-  assert.deepEqual(pi.providers.map((provider) => provider.id), ["halogen-flash-server"]);
-  assert.deepEqual(pi.providers[0].config.models, []);
-  assert.ok(stderr.lines.some((line) => line.includes('"gufo" is not supported until phase 2')));
+  return { directory, pi, stderr, ids: pi.providers.map((provider) => provider.id) };
+}
+
+test("a server with a mistake in its entry is not registered, and the others are", async (t) => {
+  const { pi, stderr, ids } = await startOffline(t, JSON.stringify({
+    servers: [
+      { id: "llamacpp-n5", enabled: false, note: "x" },
+      { id: PROVIDER, engine: "gufo" },
+    ],
+  }));
+  assert.deepEqual(ids, ["halogen-flash-server"]);
+  assert.match(stderr.lines.join("\n"), /unknown field "note"/u);
+  assert.match(stderr.lines.join("\n"), /"gufo" is not supported until phase 2/u);
+  assert.match(stderr.lines.join("\n"), /off because of a mistake: llamacpp-n5, test-router/u);
   assert.ok(pi.commands.has("local"));
 });
 
-test("a malformed config file is reported and the defaults are registered", async (t) => {
-  const directory = await tempDir(t);
-  const configPath = join(directory, "broken.json");
-  await writeFile(configPath, "{ not json", "utf8");
-  const pi = fakePi();
-  const stderr = captureStderr();
-  await extension(pi.api, {
-    configPath,
-    stateDirectory: join(directory, "state"),
-    env: { PI_OFFLINE: "1" },
-    stderr: stderr.write,
-  });
-  assert.deepEqual(pi.providers.map((provider) => provider.id).sort(), ["halogen-flash-server", "llamacpp-n5"]);
-  assert.match(stderr.lines[0], /broken\.json: invalid JSON/u);
+test("a config file that is not JSON registers no server and says why", async (t) => {
+  const { pi, stderr, ids } = await startOffline(t, "{ not json");
+  assert.deepEqual(ids, []);
+  assert.match(stderr.lines.join("\n"), /pi-provider-local\.json: invalid JSON/u);
+  assert.match(stderr.lines.join("\n"), /off because of a mistake: llamacpp-n5, halogen-flash-server/u);
+  assert.ok(pi.commands.has("local"));
 });
 
-test("a config read error other than ENOENT is reported and the defaults are registered", async (t) => {
+test("a config file that cannot be read registers no server and says why", async (t) => {
   const directory = await tempDir(t);
   const pi = fakePi();
   const stderr = captureStderr();
@@ -315,9 +313,34 @@ test("a config read error other than ENOENT is reported and the defaults are reg
     env: { PI_OFFLINE: "1" },
     stderr: stderr.write,
   });
-  assert.equal(pi.providers.length, 2);
-  assert.equal(stderr.lines.length, 1);
-  assert.match(stderr.lines[0], /EISDIR|illegal operation on a directory/u);
+  assert.deepEqual(pi.providers, []);
+  assert.match(stderr.lines.join("\n"), /EISDIR|illegal operation on a directory/u);
+});
+
+test("the TUI shows the config mistakes once at session start", async (t) => {
+  const { pi, stderr } = await startOffline(t, JSON.stringify({
+    servers: [{ id: "halogen-flash-server", note: "x" }],
+  }));
+  const reported = stderr.lines.length;
+  const notified: [string, string][] = [];
+  const ctx = { hasUI: true, ui: { notify: (text: string, type: string) => notified.push([text, type]) } };
+  const handler = pi.handlers.get("session_start");
+  assert.ok(handler);
+  handler({ reason: "startup" }, ctx);
+  handler({ reason: "new" }, ctx);
+  assert.equal(notified.length, 1);
+  assert.match(notified[0][0], /unknown field "note"/u);
+  assert.match(notified[0][0], /off because of a mistake: halogen-flash-server/u);
+  assert.equal(notified[0][1], "warning");
+  assert.equal(stderr.lines.length, reported);
+});
+
+test("without a UI the config mistakes are not repeated at session start", async (t) => {
+  const { pi, stderr } = await startOffline(t, "{ not json");
+  const reported = stderr.lines.length;
+  assert.ok(reported > 0);
+  pi.handlers.get("session_start")?.({ reason: "startup" }, { hasUI: false, ui: { notify: () => undefined } });
+  assert.equal(stderr.lines.length, reported);
 });
 
 test("the cache-only phase reads no credential and no network", async (t) => {
@@ -620,19 +643,30 @@ test("/local re-reads the config for display only", async (t) => {
   assert.equal(runtime.getProvider(PROVIDER) !== undefined, true);
 });
 
-test("/local reports invalid config and the shipped defaults it displays", async (t) => {
+test("/local names the servers that are off because of a config mistake", async (t) => {
   const { pi, directory } = await launch(t, {
     handler: catalog([llamaEntry("model-a", { status: "loaded" })]),
     config: (baseUrl) => routerConfig(baseUrl),
     env: { PI_OFFLINE: "1" },
   });
-  await writeFile(join(directory, "pi-provider-local.json"), "{ not json", "utf8");
   const runtime = await makeRuntime(directory);
   runtime.registerProvider(pi.providers[0].id, pi.providers[0].config);
   await settleRegistration(runtime);
-  const report = await runLocal(pi, runtime);
-  assert.match(report, /invalid config reported; shipped defaults apply where an entry was dropped/u);
-  assert.match(report, /llamacpp-n5/u);
+
+  await writeConfigFile(directory, {
+    servers: [{ id: "llamacpp-n5", enabled: false }, { id: "halogen-flash-server", enabled: false, note: "x" }],
+  });
+  const entryMistake = await runLocal(pi, runtime);
+  assert.match(entryMistake, /unknown field "note"/u);
+  assert.match(entryMistake, /off because of a mistake: halogen-flash-server$/mu);
+  // Only the server that the user switched off counts as disabled.
+  assert.match(entryMistake, /^disabled: llamacpp-n5$/mu);
+
+  await writeFile(join(directory, "pi-provider-local.json"), "{ not json", "utf8");
+  const fileMistake = await runLocal(pi, runtime);
+  assert.match(fileMistake, /invalid JSON/u);
+  assert.match(fileMistake, /off because of a mistake: llamacpp-n5, halogen-flash-server$/mu);
+  assert.doesNotMatch(fileMistake, /^disabled:/mu);
 });
 
 test("/local under PI_OFFLINE reports the stored status without fetching", async (t) => {

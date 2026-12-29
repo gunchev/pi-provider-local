@@ -63,11 +63,19 @@ and a stale entry fails only at request time.
   and every id pi already knows is reserved and refused: pi-ai 1.10.0's built-in
   provider catalog, the built-in `llama.cpp` extension, the ms-s1-max
   `llamacpp` id and the `opper` extension. A typo therefore cannot replace a
-  real provider. The file is applied per server: an invalid entry is reported
-  and falls back to that server's shipped default (a custom id disappears)
-  while every other entry, including `enabled: false`, still applies; only
-  invalid JSON falls back to the shipped defaults entirely. The R4 servers
-  always exist: a config entry with the same `id`
+  real provider. The file is applied per server: any mistake in an entry, also
+  an unknown field or a second entry with the same id, switches that server off
+  until it is fixed, and every other entry still applies. The shipped default is
+  no substitute, because the entry may have been there to disable the server or
+  to give it another address: `{ "id": "halogen-flash-server", "enabled": false,
+  "note": "x" }` must not switch it on. A file that cannot be read, is no JSON
+  object or whose `servers` is no array switches both R4 servers off for the
+  same reason. Mistakes that belong to no server's entry (an unknown top-level
+  field, a bad `unpriced`, an entry without a usable id or with a reserved one)
+  are only reported. An entry that repeats an id or takes a reserved one is
+  reported for that alone, not for its other mistakes. A mistyped id is a new server with a mistake: the R4 server
+  it was meant for stays as shipped. The R4 servers
+  exist without any config: a config entry with the same `id`
   merges over them field by field (objects per key, arrays such as `overrides`
   replace) and `enabled: false` is how one is switched off. A new `id` must
   set `engine`, `baseUrl` and `apiKey`; `name` defaults to the id. `urlsByHost`
@@ -249,7 +257,9 @@ and a stale entry fails only at request time.
   servers, URLs, keys or `enabled` requires `/reload` (a refresh cannot
   reconcile registrations or auth). The refresh itself always re-fetches. It lists configured
   servers, the resolved URL, reachability, per-model metadata (name, cost,
-  context, maxTokens) and unmatched override rules, and forces one refresh for
+  context, maxTokens) and unmatched override rules, names the config mistakes
+  and the servers that are off because of them (R2) apart from the disabled
+  ones, and forces one refresh for
   all enabled servers:
   `ctx.modelRegistry.refresh({ providers: ids, allowNetwork: true, force: true, signal })`
   (the same registry path `/llama` uses, plus `force: true` so R6's TTL cannot
@@ -277,7 +287,9 @@ and a stale entry fails only at request time.
   the discovery error the failed branch rethrows. `refreshModels` has no UI context: it records status
   and never renders it. A per-process flag prevents repeats. The same channel
   carries the unpriced-model warning (R19). The factory has no ctx: config
-  validation errors go to `process.stderr` in every mode, and the factory
+  mistakes, with the servers they switch off (R2), go to `process.stderr` in
+  every mode; with a UI the first `session_start` shows them again as a
+  warning, since a missing provider needs a visible reason. The factory
   prime records status in the state file directly (best effort).
 - **R17.** pi already supersedes a provider's own refresh
   (`supersedeProviderRefresh` aborts the previous controller). Any guard in

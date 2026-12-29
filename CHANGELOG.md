@@ -4,6 +4,11 @@ All notable changes to this project are documented here.
 
 ## Unreleased
 
+- **Changed:** a mistake in a server's config entry now switches that server off until it is fixed. Before, a shipped
+  server went back to its default settings, so `{ "id": "halogen-flash-server", "enabled": false, "note": "x" }`
+  switched it on. A config file that cannot be read, is no JSON object or whose `servers` is no array switches both
+  shipped servers off. pi shows the mistake and the servers that are off at startup and in `/local`. A missing config
+  file still gives the shipped servers.
 - Models no longer disappear when a llama.cpp router lists them but does not say whether it loads them on demand
   (`/props` fails, times out or gives a `models_autoload` that is neither true nor false). The refresh of that server
   now fails: pi keeps the last list and `/local` shows the error. A model that the router has added since appears once

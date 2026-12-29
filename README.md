@@ -91,11 +91,14 @@ network probe. The n5-pro
 default `172.31.250.3` is this host's own AWG address: if the overlay is down,
 local pi model access drops with it.
 
-The file is applied per server: an invalid entry is reported on stderr and falls
-back to that server's shipped default (a custom id is dropped) while every other
-entry, including `enabled: false`, still applies. Only invalid JSON falls back to
-the shipped defaults entirely, so a typo never leaves pi without local
-providers. Provider ids pi already knows - pi-ai's built-in catalog, the
+A mistake in a server's entry, even one unknown field, switches that server off
+until it is fixed; the other entries still apply. A file that cannot be read, is
+no JSON object or whose `servers` is no array switches both shipped servers off.
+pi shows the mistake and the servers that are off at startup and in `/local`.
+The extension does not fall back to the shipped settings, because the entry may
+have been there to disable the server or to give it another address.
+
+Provider ids pi already knows - pi-ai's built-in catalog, the
 built-in `llama.cpp` extension, `llamacpp` and `opper` - are reserved and
 refused, so a typo cannot replace a real provider. `apiKey` may be a literal
 key, `!command` or `$ENV`; pi resolves the last two, and the factory skips its

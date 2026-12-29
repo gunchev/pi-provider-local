@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
+import type { TestContext } from "node:test";
 
 import {
   DEFAULT_SERVERS,
@@ -12,6 +13,7 @@ import {
   resolveServerUrl,
   stateDirectory,
 } from "../src/config.ts";
+import type { LoadResult } from "../src/config.ts";
 import { tempDir } from "./support.ts";
 
 /** A minimal valid server entry; override only the fields under test. */
@@ -21,6 +23,18 @@ function entry(extra: Record<string, unknown> = {}): Record<string, unknown> {
 
 function configText(servers: unknown[], unpriced?: string): string {
   return JSON.stringify(unpriced === undefined ? { servers } : { servers, unpriced });
+}
+
+/** Writes the text to a config file of its own and loads it. */
+async function load(t: TestContext, text: string): Promise<LoadResult & { path: string }> {
+  const path = join(await tempDir(t), "config.json");
+  await writeFile(path, text, "utf8");
+  return { ...(await loadConfig(path)), path };
+}
+
+/** Which servers the loaded config has, and whether each one is on. */
+function switches(loaded: LoadResult): Record<string, boolean> {
+  return Object.fromEntries(loaded.config.servers.map((server) => [server.id, server.enabled]));
 }
 
 test("a missing config file yields the shipped defaults", async (t) => {
@@ -64,29 +78,43 @@ test("JSONC line comments, block comments and trailing commas are accepted", asy
   assert.equal(loaded.config.servers[1].engine, "halogen");
 });
 
-test("an invalid config falls back to the shipped defaults and reports every error", async (t) => {
-  const directory = await tempDir(t);
-  const path = join(directory, "config.json");
-  await writeFile(path, JSON.stringify({ servers: [{ id: "x", engine: "gufo" }], extra: 1 }), "utf8");
-  const loaded = await loadConfig(path);
-  assert.deepEqual(
-    loaded.config.servers.map((server) => server.id),
-    ["llamacpp-n5", "halogen-flash-server"],
-  );
-  assert.equal(loaded.config.unpriced, "warn");
+test("every mistake in the file is reported with its path", async (t) => {
+  const loaded = await load(t, JSON.stringify({ servers: [{ id: "x", engine: "gufo" }], extra: 1 }));
   assert.ok(loaded.errors.some((error) => error.includes('unknown field "extra"')));
   assert.ok(loaded.errors.some((error) => error.includes('engine "gufo" is not supported')));
-  assert.ok(loaded.errors.every((error) => error.startsWith(path)));
+  assert.ok(loaded.errors.every((error) => error.startsWith(loaded.path)));
 });
 
-test("a malformed config file falls back to the defaults", async (t) => {
-  const directory = await tempDir(t);
-  const path = join(directory, "broken.json");
-  await writeFile(path, "{ not json", "utf8");
-  const loaded = await loadConfig(path);
-  assert.equal(loaded.config.servers.length, 2);
-  assert.equal(loaded.errors.length, 1);
-  assert.match(loaded.errors[0], /invalid JSON/u);
+test("a file that cannot be used switches the shipped servers off", async (t) => {
+  // Nobody knows which servers such a file switches off or moves to another address.
+  const cases: [string, RegExp][] = [
+    ["{ not json", /invalid JSON/u],
+    ["", /invalid JSON/u],
+    ["[]", /expected a JSON object/u],
+    ['{ "servers": { "id": "halogen-flash-server", "enabled": false } }', /"servers" must be an array/u],
+    ['{ "servers": null }', /"servers" must be an array/u],
+  ];
+  for (const [text, expected] of cases) {
+    const loaded = await load(t, text);
+    assert.deepEqual(switches(loaded), { "llamacpp-n5": false, "halogen-flash-server": false }, text);
+    assert.deepEqual(loaded.brokenServers, ["llamacpp-n5", "halogen-flash-server"], text);
+    assert.equal(loaded.errors.length, 1, text);
+    assert.match(loaded.errors[0], expected);
+  }
+});
+
+test("a mistake outside the server entries switches no server off", async (t) => {
+  const cases = [
+    JSON.stringify({ servers: [], note: "x" }),
+    JSON.stringify({ servers: [], unpriced: "ignore" }),
+    JSON.stringify({ servers: [{ enabled: false }] }),
+  ];
+  for (const text of cases) {
+    const loaded = await load(t, text);
+    assert.deepEqual(switches(loaded), { "llamacpp-n5": true, "halogen-flash-server": true }, text);
+    assert.deepEqual(loaded.brokenServers, [], text);
+    assert.equal(loaded.errors.length, 1, text);
+  }
 });
 
 test("the PRD's example config parses as documented", () => {
@@ -184,6 +212,13 @@ test("reserved, duplicate and malformed ids are rejected", () => {
   assert.throws(() => parseConfig(configText([{ id: "../evil", ...base }])), /"id" must be a provider id/u);
 });
 
+test("an entry that repeats an id or takes a reserved one is reported for that alone", async (t) => {
+  const again = await load(t, configText([{ id: "llamacpp-n5" }, { id: "llamacpp-n5", note: "x" }]));
+  assert.deepEqual(again.errors.map((error) => error.split(": ").at(-1)), ['duplicate server id "llamacpp-n5"']);
+  const reserved = await load(t, configText([{ id: "openai", note: "x" }]));
+  assert.deepEqual(reserved.errors.map((error) => error.split(": ").at(-1)), ['"openai" is a reserved provider id']);
+});
+
 test("ids pi already knows are reserved, so a typo cannot replace a provider", () => {
   const base = { engine: "llamacpp", baseUrl: "http://h/v1", apiKey: "k" };
   for (const id of ["openai", "anthropic", "opper", "zai-coding-cn", "llama.cpp", "llamacpp"]) {
@@ -193,46 +228,55 @@ test("ids pi already knows are reserved, so a typo cannot replace a provider", (
   assert.equal(parseConfig(configText([{ id: "openai-local", ...base }])).servers.length, 3);
 });
 
-test("one invalid entry falls back per server and the rest of the file still applies", async (t) => {
-  const directory = await tempDir(t);
-  const path = join(directory, "config.json");
-  await writeFile(
-    path,
-    JSON.stringify({
-      servers: [
-        { id: "halogen-flash-server", enabled: false },
-        { id: "llamacpp-test", engine: "llamacpp", baseUrl: "http://127.0.0.1:8080/v1", apiKey: "llama.cpp" },
-        { id: "broken", engine: "llamacpp", baseUrl: "not a url", apiKey: "k" },
-      ],
-    }),
-    "utf8",
-  );
-  const loaded = await loadConfig(path);
-  // The bad entry is dropped; the user's `enabled: false` and the custom server survive.
-  assert.deepEqual(loaded.config.servers.map((server) => server.id), [
-    "llamacpp-n5",
-    "halogen-flash-server",
-    "llamacpp-test",
-  ]);
-  assert.equal(loaded.config.servers[1].enabled, false);
+test("a mistake in a shipped server's entry switches that server off, and only that one", async (t) => {
+  const mistakes: [string, Record<string, unknown>][] = [
+    ["an unknown field", { note: "x" }],
+    ["an unknown field beside enabled: false", { enabled: false, note: "x" }],
+    ["a disable switch of the wrong type", { enabled: "false" }],
+    ["another address and an unknown field", { baseUrl: "http://127.0.0.1:9/v1", note: "x" }],
+    ["a bad value", { discovery: { timeoutMs: 0 } }],
+    ["a bad override rule", { overrides: [{ match: "*", fields: { maxTokens: -1 } }] }],
+  ];
+  for (const [name, fields] of mistakes) {
+    const loaded = await load(t, configText([{ id: "halogen-flash-server", ...fields }]));
+    assert.deepEqual(switches(loaded), { "llamacpp-n5": true, "halogen-flash-server": false }, name);
+    assert.deepEqual(loaded.brokenServers, ["halogen-flash-server"], name);
+    assert.equal(loaded.errors.length, 1, name);
+  }
+});
+
+test("a mistake in one entry leaves the other entries as configured", async (t) => {
+  const loaded = await load(t, configText([
+    { id: "halogen-flash-server", enabled: false },
+    { id: "llamacpp-test", engine: "llamacpp", baseUrl: "http://127.0.0.1:8080/v1", apiKey: "llama.cpp" },
+    { id: "broken", engine: "llamacpp", baseUrl: "not a url", apiKey: "k" },
+  ]));
+  assert.deepEqual(switches(loaded), { "llamacpp-n5": true, "halogen-flash-server": false, "llamacpp-test": true });
   assert.equal(loaded.config.servers[2].baseUrl, "http://127.0.0.1:8080/v1");
+  // The server that the user disabled is not off because of a mistake.
+  assert.deepEqual(loaded.brokenServers, ["broken"]);
   assert.equal(loaded.errors.length, 1);
   assert.match(loaded.errors[0], /"broken".*"baseUrl" must be an absolute/u);
 });
 
-test("a shipped server with a bad field keeps its shipped default", async (t) => {
-  const directory = await tempDir(t);
-  const path = join(directory, "config.json");
-  await writeFile(
-    path,
-    JSON.stringify({ servers: [{ id: "halogen-flash-server", name: "bad", discovery: { timeoutMs: 0 } }] }),
-    "utf8",
-  );
-  const loaded = await loadConfig(path);
-  const halogen = loaded.config.servers.find((server) => server.id === "halogen-flash-server");
-  assert.equal(halogen?.name, "halogen-flash-server");
-  assert.equal(halogen?.discovery.timeoutMs, 3000);
-  assert.equal(loaded.errors.length, 1);
+test("two entries for one server switch it off, because they may contradict each other", async (t) => {
+  const loaded = await load(t, configText([
+    { id: "halogen-flash-server" },
+    { id: "halogen-flash-server", enabled: false },
+    entry({ id: "custom" }),
+    entry({ id: "custom", enabled: false }),
+  ]));
+  assert.deepEqual(switches(loaded), { "llamacpp-n5": true, "halogen-flash-server": false });
+  assert.deepEqual(loaded.brokenServers, ["halogen-flash-server", "custom"]);
+  assert.equal(loaded.errors.length, 2);
+});
+
+test("a refused reserved id is not named as a server that is off", async (t) => {
+  // `openai` keeps working: it is pi's own provider and never came from this file.
+  const loaded = await load(t, configText([entry({ id: "openai" }), entry({ id: "openai" })]));
+  assert.deepEqual(switches(loaded), { "llamacpp-n5": true, "halogen-flash-server": true });
+  assert.deepEqual(loaded.brokenServers, []);
+  assert.equal(loaded.errors.length, 2);
 });
 
 test("only a literal apiKey is sent by the factory", () => {
