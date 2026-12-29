@@ -60,8 +60,8 @@ and a stale entry fails only at request time.
   the display name. `api` defaults to `openai-completions` (everything here
   speaks it). The file is `{ "servers": [ ... ], "unpriced"?: "warn" |
   "exclude" /* "warn" */ }`; unknown fields are reported, ids must be unique,
-  and every id pi already knows is reserved and refused: pi-ai 1.10.0's built-in
-  provider catalog, the built-in `llama.cpp` extension, the ms-s1-max
+  and every id pi already knows is reserved and refused: pi-ai's built-in
+  provider catalog (`make preflight` compares the list), the built-in `llama.cpp` extension, the ms-s1-max
   `llamacpp` id and the `opper` extension. A typo therefore cannot replace a
   real provider. The file is applied per server: any mistake in an entry, also
   an unknown field or a second entry with the same id, switches that server off
@@ -353,7 +353,9 @@ and a stale entry fails only at request time.
   when the source imports it), a `tsconfig.json` with
   `allowImportingTsExtensions` and `erasableSyntaxOnly` (`node --test` runs
   `.ts` through type stripping), and `tests/`. `make setup` uses
-  `--legacy-peer-deps`; `make link` preflights `package.json`. The kit is
+  `--legacy-peer-deps`; `make link` preflights `package.json` and replaces a
+  pi that npm installed; `make check` refuses to test against a pi in
+  `node_modules` that is not the installed one. The kit is
   published on npm and declared as a version range (`^0.1.1`); `make publish`
   still refuses any `file:` spec (npm would publish it verbatim), and the kit
   ships compiled JS + `.d.ts` because Node cannot type-strip inside

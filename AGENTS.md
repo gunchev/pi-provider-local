@@ -6,7 +6,8 @@ Release procedure for `pi-provider-local`. Run it before every `make publish`.
 
 - Check for a new pi version (`pi --version`,
   `npm view @earendil-works/pi-coding-agent version`) and use the latest unless
-  strictly instructed otherwise. Then run `make link`.
+  strictly instructed otherwise. Then run `make link`; `make check` refuses
+  another pi in `node_modules`.
 - Run `make preflight`: it checks the installed pi against the
   `<!-- tested-pi -->` spans in the docs, the kit version against both
   consumers' ranges, reserved ids and documentation links. `make sync-pi`

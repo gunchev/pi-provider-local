@@ -127,8 +127,8 @@ Tested on pi <!-- tested-pi -->1.12.0<!-- /tested-pi --> (Node 22.19+).
 
 ```sh
 make setup      # npm install (the published pi-provider-kit)
-make link       # point node_modules at the installed pi (run last)
-make check      # typecheck + tests
+make link       # replace the pi in node_modules by links to the installed one (run last)
+make check      # pi version in node_modules + typecheck + tests
 make e2e        # opt-in end-to-end: real pi + a sibling mock_llm checkout
 make help       # everything else
 ```

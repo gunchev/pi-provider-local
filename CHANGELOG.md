@@ -13,6 +13,8 @@ All notable changes to this project are documented here.
   (`/props` fails, times out or gives a `models_autoload` that is neither true nor false). The refresh of that server
   now fails: pi keeps the last list and `/local` shows the error. A model that the router has added since appears once
   `/props` answers again.
+- `make check` refuses a pi in `node_modules` that is not the installed one, and `make link` replaces the copy that npm
+  installed there.
 
 ## 0.1.5 - 2026-12-29
 

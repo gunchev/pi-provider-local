@@ -34,7 +34,8 @@ help:
 	@echo "    dev:                run pi on this extension from the working tree"
 	@echo "    test:               run the tests"
 	@echo "    typecheck:          tsc --noEmit over the extension sources"
-	@echo "    check:              typecheck + test"
+	@echo "    check-pi:           compare the pi in node_modules with the installed one"
+	@echo "    check:              check-pi + typecheck + test"
 	@echo "    preflight:          cross-repo release checks (pi version, sync, docs links)"
 	@echo "    sync-pi:            rewrite the tested-pi spans to the installed version"
 	@echo "    e2e:                opt-in end-to-end test (real pi + mock_llm, needs a sibling checkout)"
@@ -65,14 +66,35 @@ link:
 	@[ -n "$(PI_VER)" ] || { echo "Error: no pi version in $(PI_HOME)/current-version; set PI_VER=X.Y.Z"; exit 1; }
 	@[ -d "$(PI_HOME)/releases/$(PI_VER)/node_modules/@earendil-works" ] || \
 		{ echo "Error: pi $(PI_VER) is not installed in $(PI_HOME)/releases/"; exit 1; }
+	@for pkg in $(PI_PKGS); do \
+		[ -f "$(PI_HOME)/releases/$(PI_VER)/node_modules/@earendil-works/$$pkg/package.json" ] || \
+			{ echo "Error: pi $(PI_VER) has no $$pkg in $(PI_HOME)/releases/"; exit 1; }; \
+	done
 	mkdir -p node_modules/@earendil-works
+	# npm may have put a real copy there; rm does not follow links.
 	for pkg in $(PI_PKGS); do \
 		dest="node_modules/@earendil-works/$$pkg"; \
-		if [ -e "$$dest" ] && [ ! -L "$$dest" ]; then \
-			echo "Error: $$dest is a real install; run 'npm uninstall @earendil-works/$$pkg' first."; exit 1; \
-		fi; \
-		rm -f "$$dest"; \
-		ln -s "$(PI_HOME)/releases/$(PI_VER)/node_modules/@earendil-works/$$pkg" "$$dest"; \
+		rm -rf "$$dest" && \
+			ln -s "$(PI_HOME)/releases/$(PI_VER)/node_modules/@earendil-works/$$pkg" "$$dest" || exit 1; \
+	done
+
+
+# npm installs a pi of its own that no update of pi touches, so the tests could pass
+# on a pi that nobody runs any more. PI_VER=X.Y.Z tests against another version.
+.PHONY: check-pi
+check-pi:
+	@want="$(PI_VER)"; \
+	if [ -z "$$want" ]; then \
+		echo "Note: no installed pi in $(PI_HOME), so the pi in node_modules is not checked."; exit 0; \
+	fi; \
+	[ -d "$(PI_HOME)/releases/$$want/node_modules/@earendil-works" ] || \
+		{ echo "Error: pi $$want is not installed in $(PI_HOME)/releases/"; exit 1; }; \
+	for pkg in $(PI_PKGS); do \
+		have="$$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).version' \
+			"node_modules/@earendil-works/$$pkg/package.json" 2>/dev/null)"; \
+		[ "$$have" = "$$want" ] && continue; \
+		if [ -n "$$have" ]; then found="$$pkg $$have"; else found="no $$pkg"; fi; \
+		echo "Error: node_modules has $$found, the installed pi is $$want; run 'make link'."; exit 1; \
 	done
 
 
@@ -108,7 +130,7 @@ sync-pi:
 
 
 .PHONY: check
-check: typecheck test
+check: check-pi typecheck test
 
 
 # Opt-in end-to-end test against a sibling mock_llm checkout (real pi + real HTTP).

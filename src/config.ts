@@ -19,7 +19,8 @@ import type {
 import { DEFAULT_DISCOVERY_TIMEOUT_MS } from "./types.ts";
 
 /**
- * pi-ai 1.10.0's built-in provider catalog. The ids owned by this network's
+ * pi-ai's built-in provider catalog; `make preflight` compares this list with
+ * the pi that `make link` linked. The ids owned by this network's
  * extensions (`llama.cpp`, `llamacpp`, `opper`) are added in RESERVED_PROVIDER_IDS.
  * Registering one would replace a real provider, so a config typo is refused.
  */
