@@ -82,10 +82,10 @@ const MUSE_GLIMMER_COST = price(0.3, 1.2, 0.04);
 /** OpenRouter, thinkingmachines/inkling-2-mini from Darkbloom. */
 const INKLING_2_MINI_COST = price(0.02475, 0.099, 0.01176);
 /**
- * No offer of its own: Qwen3.6 35B A3B, which has the same architecture and size. Last known price of opper,
- * flexai:global/Qwen3.6-35B-A3B-FP8, withdrawn on the day of the lookup.
+ * No offer of its own: Qwen3.6 35B A3B, which has the same architecture and size. OpenRouter, qwen/qwen3.6-35b-a3b
+ * from Darkbloom.
  */
-const ORNITH_COST = price(0.1, 0.88, 0.015);
+const ORNITH_COST = price(0.05, 0.7, 0.025);
 /**
  * Small models without an offer of their own: Gemma 4 26B A4B, the smallest listed model with a cheap one. OpenRouter,
  * google/gemma-4-26b-a4b-it:tee from Cohere.

@@ -457,7 +457,7 @@ test("field parity: the llamacpp-n5 fleet gets the shipped values", async (t) =>
     ["Spark_X2.5_4B-Q4_K_M-1M", "Spark X2.5 4B Q4_K_M 1M", ["text"], [0.032, 0.117, 0.00864, 0.032], 1048576],
     ["Spark_X2.5_4B-Q8_0-256K_1", "Spark X2.5 4B Q8_0 slot 1", ["text"], [0.032, 0.117, 0.00864, 0.032], 262144],
     ["Spark_X2.5_4B-Q8_0-256K_2", "Spark X2.5 4B Q8_0 slot 2", ["text"], [0.032, 0.117, 0.00864, 0.032], 262144],
-    ["Ornith_1.5_35B-A3B-APEX-Q5_K-256K", "Ornith 1.5 35B-A3B APEX Q5_K", ["text"], [0.1, 0.88, 0.015, 0.1], 262144],
+    ["Ornith_1.5_35B-A3B-APEX-Q5_K-256K", "Ornith 1.5 35B-A3B APEX Q5_K", ["text"], [0.05, 0.7, 0.025, 0.05], 262144],
     [
       "Inkling_2_Mini-UD-Q4_K_XL-256K", "Inkling 2 Mini UD-Q4_K_XL",
       ["text"], [0.02475, 0.099, 0.01176, 0.02475], 262144,

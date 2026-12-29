@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented here.
 
+## 0.1.5 - 2026-12-29
+
+- Ornith takes the cheapest live price of Qwen3.6 35B A3B: 0.05 input, 0.70 output, 0.025 cached input. The offer
+  behind the price in 0.1.4 was withdrawn.
+
 ## 0.1.4 - 2026-12-29
 
 - The shipped prices of the `llamacpp-n5` and `halogen-flash-server` models are those of the cheapest cloud offer of
