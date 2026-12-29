@@ -2,11 +2,12 @@
 
 All notable changes to this project are documented here.
 
-## Unreleased
+## 0.1.4 - 2026-12-29
 
 - The shipped prices of the `llamacpp-n5` and `halogen-flash-server` models are those of the cheapest cloud offer of
   the same model, no longer Anthropic's rates. Ornith, Spark and MiniCPM5, which nobody offers, take the price of a
   similar model. A `cost` field in `modelOverrides` or in `pi-provider-local.json` still wins over the shipped one.
+- Checked against pi 1.12.0.
 
 ## 0.1.3 - 2026-12-21
 

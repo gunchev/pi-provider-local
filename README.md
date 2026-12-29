@@ -118,7 +118,7 @@ extension is enabled by default; then delete them, and migrate the two
 providers to overrides-only stanzas in the same change. Migration is manual,
 never done by the extension at runtime.
 
-Tested on pi <!-- tested-pi -->1.10.0<!-- /tested-pi --> (Node 22.19+).
+Tested on pi <!-- tested-pi -->1.12.0<!-- /tested-pi --> (Node 22.19+).
 
 ## Development
 
