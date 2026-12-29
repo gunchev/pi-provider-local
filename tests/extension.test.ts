@@ -6,7 +6,12 @@ import type { TestContext } from "node:test";
 
 import { InMemoryModelsStore } from "@earendil-works/pi-ai";
 import type { Credential, ModelsPublication, RefreshModelsContext } from "@earendil-works/pi-ai";
-import { ModelRegistry } from "@earendil-works/pi-coding-agent";
+import {
+  createAgentSession,
+  DefaultResourceLoader,
+  ModelRegistry,
+  SessionManager,
+} from "@earendil-works/pi-coding-agent";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 
 import extension from "../src/extension.ts";
@@ -33,6 +38,9 @@ const SHIPPED_OFF = [
   { id: "llamacpp-n5", enabled: false },
   { id: "halogen-flash-server", enabled: false },
 ];
+
+/** A valid entry for a server that nothing contacts. */
+const TEST_ENTRY = { id: PROVIDER, engine: "llamacpp", baseUrl: "http://127.0.0.1:1/v1", apiKey: "llama.cpp" };
 
 function routerConfig(baseUrl: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -641,6 +649,118 @@ test("/local re-reads the config for display only", async (t) => {
   assert.equal(mock.requests.length, requestsBefore);
   // Registration is untouched: the provider is still known to the runtime.
   assert.equal(runtime.getProvider(PROVIDER) !== undefined, true);
+});
+
+test("/local names a server that the changed config switches off as in use until /reload", async (t) => {
+  const { pi, directory } = await launch(t, {
+    handler: catalog([llamaEntry("model-a", { status: "loaded" })]),
+    config: (baseUrl) => routerConfig(baseUrl),
+  });
+  const runtime = await makeRuntime(directory);
+  runtime.registerProvider(pi.providers[0].id, pi.providers[0].config);
+  await settleRegistration(runtime);
+  assert.doesNotMatch(await runLocal(pi, runtime), /until \/reload/u);
+  const changes = {
+    disabled: JSON.stringify({ servers: [...SHIPPED_OFF, { ...TEST_ENTRY, enabled: false }] }),
+    broken: JSON.stringify({ servers: [...SHIPPED_OFF, { ...TEST_ENTRY, note: "x" }] }),
+    removed: JSON.stringify({ servers: SHIPPED_OFF }),
+    "no JSON": "{ not json",
+  };
+  for (const [change, text] of Object.entries(changes)) {
+    await writeFile(join(directory, "pi-provider-local.json"), text, "utf8");
+    // The shipped servers were off from the start, so only this one is still in use.
+    const report = await runLocal(pi, runtime);
+    assert.match(report, /^in use until \/reload: test-router$/mu, change);
+    assert.doesNotMatch(report, /models\.json/u, change);
+  }
+});
+
+test("/local does not count a registration that pi refused", async (t) => {
+  const { pi, directory } = await launch(t, {
+    handler: catalog([]),
+    config: (baseUrl) => routerConfig(baseUrl),
+    env: { PI_OFFLINE: "1" },
+  });
+  // pi takes the registrations after the factory has returned; this entry makes it refuse the one here.
+  const runtime = await makeRuntime(directory, { modelsJson: { providers: { [PROVIDER]: { oauth: "radius" } } } });
+  assert.throws(() => runtime.registerProvider(pi.providers[0].id, pi.providers[0].config), /"baseUrl" is required/u);
+  assert.match(await runLocal(pi, runtime), /test-router — .* — not registered in this session \(run \/reload\)$/mu);
+  await writeConfigFile(directory, { servers: SHIPPED_OFF });
+  assert.doesNotMatch(await runLocal(pi, runtime), /until \/reload/u);
+});
+
+test("/local says when pi has the models of an off server from models.json", async (t) => {
+  const { pi, directory } = await launch(t, {
+    handler: catalog([]),
+    config: () => ({
+      servers: [...SHIPPED_OFF, { ...TEST_ENTRY, note: "x" }],
+    }),
+    env: { PI_OFFLINE: "1" },
+  });
+  const { baseUrl, apiKey } = TEST_ENTRY;
+  const entry = { baseUrl, apiKey, api: "openai-completions", models: [{ id: "static" }] };
+  const modelsJson = { providers: { "llamacpp-n5": entry, [PROVIDER]: entry } };
+  const runtime = await makeRuntime(directory, { modelsJson });
+  const report = await runLocal(pi, runtime);
+  assert.match(report, /^off here, but models\.json gives pi models for: llamacpp-n5, test-router$/mu);
+  assert.doesNotMatch(report, /until \/reload/u);
+  // An enabled server that this session did not register is no registration of ours either.
+  await writeConfigFile(directory, { servers: [...SHIPPED_OFF, TEST_ENTRY] });
+  assert.match(await runLocal(pi, runtime), /test-router — .* — not registered in this session \(run \/reload\)$/mu);
+});
+
+test("/reload takes away a server that the changed config switches off", async (t) => {
+  const directory = await tempDir(t);
+  const mock = await startMockServer(catalog([llamaEntry("model-a", { status: "loaded" })]));
+  t.after(() => mock.close());
+  const configPath = await writeConfigFile(directory, routerConfig(mock.url));
+  const options = { configPath, stateDirectory: join(directory, "state"), env: {}, stderr: () => undefined };
+  const resourceLoader = new DefaultResourceLoader({
+    cwd: directory,
+    agentDir: directory,
+    extensionFactories: [(pi) => extension(pi, options)],
+  });
+  await resourceLoader.reload();
+  const { session } = await createAgentSession({
+    cwd: directory,
+    agentDir: directory,
+    resourceLoader,
+    modelRuntime: await makeRuntime(directory),
+    sessionManager: SessionManager.inMemory(),
+  });
+  t.after(() => session.dispose());
+  await session.bindExtensions({});
+  const models = () => session.modelRuntime.getModelsOfType("chat", PROVIDER).map((model) => model.id);
+  assert.deepEqual(models(), ["model-a"]);
+
+  const on = JSON.stringify(routerConfig(mock.url));
+  const changes = {
+    disabled: JSON.stringify(routerConfig(mock.url, { enabled: false })),
+    broken: JSON.stringify(routerConfig(mock.url, { note: "x" })),
+    removed: JSON.stringify({ servers: SHIPPED_OFF }),
+    "no JSON": "{ not json",
+  };
+  for (const [change, text] of Object.entries(changes)) {
+    await writeFile(configPath, text, "utf8");
+    await session.reload();
+    assert.equal(session.modelRuntime.getProvider(PROVIDER), undefined, change);
+    assert.deepEqual(models(), [], change);
+    await writeFile(configPath, on, "utf8");
+    await session.reload();
+    assert.deepEqual(models(), ["model-a"], `on again after: ${change}`);
+  }
+});
+
+test("a session that ends takes no server away from the others on the same model runtime", async (t) => {
+  const { pi } = await startOffline(t, "{}");
+  const taken: string[] = [];
+  Object.assign(pi.api, { unregisterProvider: (id: string) => taken.push(id) });
+  const handler = pi.handlers.get("session_shutdown");
+  assert.ok(handler);
+  handler({ reason: "quit" }, {});
+  assert.deepEqual(taken, []);
+  handler({ reason: "reload" }, {});
+  assert.deepEqual(taken, ["llamacpp-n5", "halogen-flash-server"]);
 });
 
 test("/local names the servers that are off because of a config mistake", async (t) => {

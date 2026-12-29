@@ -9,6 +9,9 @@ All notable changes to this project are documented here.
   switched it on. A config file that cannot be read, is no JSON object or whose `servers` is no array switches both
   shipped servers off. pi shows the mistake and the servers that are off at startup and in `/local`. A missing config
   file still gives the shipped servers.
+- `/reload` now takes a server away that the changed config disables, breaks or no longer has. Before, pi went on using
+  it until a restart. `/local` names the servers that stay in use until `/reload`, and those that are off here but have
+  models in `models.json`.
 - Models no longer disappear when a llama.cpp router lists them but does not say whether it loads them on demand
   (`/props` fails, times out or gives a `models_autoload` that is neither true nor false). The refresh of that server
   now fails: pi keeps the last list and `/local` shows the error. A model that the router has added since appears once

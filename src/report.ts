@@ -31,6 +31,10 @@ export interface LocalReport {
   offline: boolean;
   servers: ReportServer[];
   unpriced: string[];
+  /** Registered in this session, but the config file has since switched them off or lost them. */
+  inUseUntilReload: string[];
+  /** Off, but pi has models for them from `models.json`, which this extension leaves alone (PRD R21). */
+  offButInModelsJson: string[];
 }
 
 /** What is wrong in the config file and which servers that switches off (PRD R2, R16). */
@@ -62,6 +66,10 @@ export function formatLocalReport(report: LocalReport): string {
     }
   }
   if (disabled.length > 0) lines.push(`disabled: ${disabled.join(", ")}`);
+  if (report.inUseUntilReload.length > 0) lines.push(`in use until /reload: ${report.inUseUntilReload.join(", ")}`);
+  if (report.offButInModelsJson.length > 0) {
+    lines.push(`off here, but models.json gives pi models for: ${report.offButInModelsJson.join(", ")}`);
+  }
 
   const unmatched = report.servers.flatMap((server) =>
     server.unmatchedRules.map((rule) => `${server.id} "${rule}"`),

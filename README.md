@@ -96,7 +96,9 @@ until it is fixed; the other entries still apply. A file that cannot be read, is
 no JSON object or whose `servers` is no array switches both shipped servers off.
 pi shows the mistake and the servers that are off at startup and in `/local`.
 The extension does not fall back to the shipped settings, because the entry may
-have been there to disable the server or to give it another address.
+have been there to disable the server or to give it another address. Models that
+you list for the server in `models.json` stay in pi: that file is yours, and
+`/local` says when it matters.
 
 Provider ids pi already knows - pi-ai's built-in catalog, the
 built-in `llama.cpp` extension, `llamacpp` and `opper` - are reserved and
@@ -104,7 +106,7 @@ refused, so a typo cannot replace a real provider. `apiKey` may be a literal
 key, `!command` or `$ENV`; pi resolves the last two, and the factory skips its
 startup fetch for them instead of sending the form as a bearer token. Changing
 servers, URLs, keys or `enabled` requires `/reload`; `/local` re-reads the file
-for display only.
+for display only and names the servers that it switches off but pi still uses.
 
 Override rules merge field by field: a scalar takes the first matching rule and
 the object fields (`cost`, `compat`, `thinkingLevelMap`) merge key by key, so a
@@ -116,7 +118,7 @@ rule that sets only `cost.input` keeps the shipped output and cache rates
 `modelOverrides` in `models.json` still win: pi applies them last. `models`
 entries for a provider this extension owns (`llamacpp-n5`,
 `halogen-flash-server`) are discarded, because the extension replaces the
-provider's model list. Keep the `models` entries as a fallback until the
+provider's model list; for a server that is off here they apply again. Keep the `models` entries as a fallback until the
 extension is enabled by default; then delete them, and migrate the two
 providers to overrides-only stanzas in the same change. Migration is manual,
 never done by the extension at runtime.

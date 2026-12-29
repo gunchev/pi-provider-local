@@ -122,6 +122,7 @@ export default async function localProviderExtension(
       }),
     );
 
+    const registeredIds = new Set<string>();
     for (const server of enabled) {
       const state = states.get(server.id);
       const baseUrl = urls.get(server.id);
@@ -146,6 +147,7 @@ export default async function localProviderExtension(
       };
       try {
         pi.registerProvider(server.id, registration);
+        registeredIds.add(server.id);
       } catch (error) {
         dependencies.stderr(`${NAME}: ${server.id}: registration failed: ${describeError(error)}`);
       }
@@ -157,6 +159,9 @@ export default async function localProviderExtension(
     };
 
     const buildReport = async (ctx: ExtensionCommandContext): Promise<string> => {
+      // pi's own record: it takes a registration only after the factory has returned, and may refuse it.
+      // Unlike getProvider() it leaves out the providers that are only in models.json.
+      const isRegistered = (id: string) => ctx.modelRegistry.getRegisteredProviderConfig(id) !== undefined;
       // Display only: server/URL/key/enabled changes need /reload (PRD R13).
       const current = await loadConfig(dependencies.configPath);
       const display = current.config;
@@ -190,7 +195,7 @@ export default async function localProviderExtension(
             if (resolveOverride(rules, id).cost === undefined) unpriced.push(`${server.id}/${id}`);
           }
         }
-        const registered = ctx.modelRegistry.getProvider(server.id) !== undefined;
+        const registered = isRegistered(server.id);
         servers.push({
           id: server.id,
           enabled: server.enabled,
@@ -209,9 +214,19 @@ export default async function localProviderExtension(
           unmatchedRules: server.enabled ? unmatchedUserRules(server, ids) : [],
         });
       }
-      const report = formatLocalReport({ hostname: dependencies.hostname, offline, servers, unpriced });
-      if (current.errors.length === 0) return report;
-      return `${formatConfigMistakes(current)}\n${report}`;
+      const on = new Set(refreshable.map((server) => server.id));
+      const off = new Set([...display.servers.map((server) => server.id), ...current.brokenServers]);
+      const report = formatLocalReport({
+        hostname: dependencies.hostname,
+        offline,
+        servers,
+        unpriced,
+        inUseUntilReload: [...registeredIds].filter((id) => !on.has(id) && isRegistered(id)),
+        offButInModelsJson: [...off].filter((id) =>
+          !on.has(id) && !isRegistered(id) && ctx.modelRegistry.getModelsOfType("chat", id).length > 0
+        ),
+      });
+      return current.errors.length > 0 ? `${formatConfigMistakes(current)}\n${report}` : report;
     };
 
     try {
@@ -249,6 +264,19 @@ export default async function localProviderExtension(
       pi.on("session_start", onSessionStart);
     } catch (error) {
       dependencies.stderr(`${NAME}: session_start registration failed: ${describeError(error)}`);
+    }
+
+    // pi keeps an extension's providers over a /reload, so a server that the changed config
+    // disables, breaks or no longer has would stay in use (PRD R13). At any other end of a
+    // session there is nothing to replace, and other sessions may share its model runtime.
+    const onSessionShutdown = (event: { reason: string }): void => {
+      if (event.reason !== "reload") return;
+      for (const id of registeredIds) pi.unregisterProvider(id);
+    };
+    try {
+      pi.on("session_shutdown", onSessionShutdown);
+    } catch (error) {
+      dependencies.stderr(`${NAME}: session_shutdown registration failed: ${describeError(error)}`);
     }
   } catch (error) {
     // The factory must never throw: a throw discards every registration (PRD R12).

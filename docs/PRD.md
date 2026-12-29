@@ -255,12 +255,15 @@ and a stale entry fails only at request time.
   factory fetch, since the factory cannot see the store). Accepted.
 - **R13.** `/local` re-reads `pi-provider-local.json` for display only; changing
   servers, URLs, keys or `enabled` requires `/reload` (a refresh cannot
-  reconcile registrations or auth). The refresh itself always re-fetches. It lists configured
+  reconcile registrations or auth). pi keeps an extension's providers over a
+  `/reload`, so the extension takes its own back at `session_shutdown` with the
+  reason `reload`, and the new instance registers what the file says then. The refresh itself always re-fetches. It lists configured
   servers, the resolved URL, reachability, per-model metadata (name, cost,
   context, maxTokens) and unmatched override rules, names the config mistakes
   and the servers that are off because of them (R2) apart from the disabled
-  ones, and forces one refresh for
-  all enabled servers:
+  ones, names the servers this session registered that the file no longer
+  enables (in use until `/reload`) and the ones that are off but have models in
+  `models.json` (R21), and forces one refresh for all enabled servers:
   `ctx.modelRegistry.refresh({ providers: ids, allowNetwork: true, force: true, signal })`
   (the same registry path `/llama` uses, plus `force: true` so R6's TTL cannot
   gate a manual refresh), reporting `result.errors`. This is the single
@@ -339,7 +342,9 @@ and a stale entry fails only at request time.
   so one glob would misprice two of them.
 - **R21.** `models.json` `modelOverrides` win over the extension, applied last
   by pi. `models.json` `models` entries for a provider the extension owns are
-  discarded - document that. Keep the `models` entries until the extension is
+  discarded - document that. For a server that is off here (disabled, or a
+  mistake in its entry, R2) pi uses them again: the file is the user's, so the
+  extension only says so in `/local`. Keep the `models` entries until the extension is
   enabled by default (they are the fallback when it fails to load), then
   delete them and migrate `providers.llamacpp-n5` and
   `providers.halogen-flash-server` to overrides-only stanzas in the same
